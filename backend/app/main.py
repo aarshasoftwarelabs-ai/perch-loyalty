@@ -1,0 +1,762 @@
+import base64
+from datetime import datetime, timedelta, timezone
+import io
+import json
+import os
+import re
+import uuid
+from typing import Optional
+
+import qrcode
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from .auth import create_access_token, get_current_merchant, hash_password, verify_password
+from .database import Base, IS_SQLITE, SessionLocal, UPLOAD_DIR, engine, get_db
+from .models import Customer, LoyaltyCard, Merchant, Message, Shop, Transaction
+from .schemas import (
+    CardOut,
+    CardUpdate,
+    CustomerOut,
+    MerchantLogin,
+    MerchantOut,
+    MerchantRegister,
+    MessageCreate,
+    MessageOut,
+    PublicJoinInfo,
+    PublicJoinRequest,
+    ScanActionRequest,
+    ShopOut,
+    ShopUpdate,
+    TokenOut,
+)
+from .seed import create_default_merchant_assets, seed_demo_merchant
+from .wallet_stubs import build_apple_wallet_stub, build_google_wallet_stub
+
+Base.metadata.create_all(bind=engine)
+
+app = FastAPI(title="Perch Loyalty SaaS API", version="1.0.0")
+
+cors_origins_env = os.environ.get("CORS_ORIGINS", "*").strip()
+cors_origins = (
+    ["*"]
+    if cors_origins_env == "*"
+    else [o.strip().rstrip("/") for o in cors_origins_env.split(",") if o.strip()]
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
+
+
+@app.get("/api/health")
+def health_check():
+    return {"status": "ok", "database": "sqlite" if IS_SQLITE else "postgresql"}
+
+
+@app.on_event("startup")
+def on_startup():
+    db = SessionLocal()
+    try:
+        seed_demo_merchant(db)
+    finally:
+        db.close()
+
+
+def slugify(text: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return slug or "shop"
+
+
+def compute_tier(visits_count: int, levels_json: str) -> str:
+    try:
+        levels = json.loads(levels_json)
+        levels_sorted = sorted(levels, key=lambda x: x.get("min_visits", 0))
+        current = levels_sorted[0]["name"] if levels_sorted else "Bronze"
+        for lvl in levels_sorted:
+            if visits_count >= int(lvl.get("min_visits", 0)):
+                current = lvl["name"]
+        return current
+    except Exception:
+        return "Bronze"
+
+
+def ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+# ─── Auth Routes ────────────────────────────────────────────────────────────────
+
+@app.post("/api/auth/register", response_model=TokenOut)
+def register(payload: MerchantRegister, db: Session = Depends(get_db)):
+    if db.query(Merchant).filter(Merchant.email == payload.email.lower()).first():
+        raise HTTPException(status_code=400, detail="Email is already registered")
+
+    base_slug = slugify(payload.business_name)
+    slug = base_slug
+    counter = 1
+    while db.query(Merchant).filter(Merchant.slug == slug).first():
+        slug = f"{base_slug}-{counter}"
+        counter += 1
+
+    merchant = Merchant(
+        email=payload.email.lower(),
+        password_hash=hash_password(payload.password),
+        business_name=payload.business_name.strip(),
+        slug=slug,
+    )
+    db.add(merchant)
+    db.flush()
+
+    create_default_merchant_assets(db, merchant)
+    db.refresh(merchant)
+
+    token = create_access_token(merchant.id)
+    return TokenOut(access_token=token, merchant=MerchantOut.model_validate(merchant))
+
+
+@app.post("/api/auth/login", response_model=TokenOut)
+def login(payload: MerchantLogin, db: Session = Depends(get_db)):
+    merchant = db.query(Merchant).filter(Merchant.email == payload.email.lower()).first()
+    if not merchant or not verify_password(payload.password, merchant.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    token = create_access_token(merchant.id)
+    return TokenOut(access_token=token, merchant=MerchantOut.model_validate(merchant))
+
+
+@app.get("/api/auth/me", response_model=MerchantOut)
+def get_me(merchant: Merchant = Depends(get_current_merchant)):
+    return MerchantOut.model_validate(merchant)
+
+
+# ─── Dashboard Home ─────────────────────────────────────────────────────────────
+
+@app.get("/api/dashboard/home")
+def dashboard_home(
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.merchant_id == merchant.id).first()
+    total_customers = db.query(Customer).filter(Customer.merchant_id == merchant.id).count()
+    total_stamps = (
+        db.query(func.coalesce(func.sum(Transaction.delta), 0))
+        .filter(Transaction.merchant_id == merchant.id, Transaction.type == "stamp")
+        .scalar()
+    )
+    total_rewards = (
+        db.query(Transaction)
+        .filter(Transaction.merchant_id == merchant.id, Transaction.type == "reward_redeemed")
+        .count()
+    )
+    recent_txs = (
+        db.query(Transaction, Customer.name)
+        .join(Customer, Customer.id == Transaction.customer_id)
+        .filter(Transaction.merchant_id == merchant.id)
+        .order_by(Transaction.created_at.desc())
+        .limit(8)
+        .all()
+    )
+    return {
+        "merchant": MerchantOut.model_validate(merchant),
+        "card": CardOut.model_validate(card) if card else None,
+        "stats": {
+            "total_customers": total_customers,
+            "total_stamps": int(total_stamps or 0),
+            "total_rewards": total_rewards,
+        },
+        "recent_activity": [
+            {
+                "id": tx.id,
+                "customer_name": cust_name,
+                "type": tx.type,
+                "delta": tx.delta,
+                "note": tx.note,
+                "created_at": tx.created_at,
+            }
+            for tx, cust_name in recent_txs
+        ],
+    }
+
+
+# ─── Card Design & Logo Upload ──────────────────────────────────────────────────
+
+@app.get("/api/cards/current", response_model=CardOut)
+def get_current_card(
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.merchant_id == merchant.id).first()
+    if not card:
+        card = create_default_merchant_assets(db, merchant)
+    return CardOut.model_validate(card)
+
+
+@app.put("/api/cards/current", response_model=CardOut)
+def update_current_card(
+    payload: CardUpdate,
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.merchant_id == merchant.id).first()
+    if not card:
+        card = create_default_merchant_assets(db, merchant)
+
+    card.card_type = payload.card_type
+    card.card_color = payload.card_color
+    if payload.logo_url is not None:
+        card.logo_url = payload.logo_url
+        merchant.logo_url = payload.logo_url
+    card.reward_title = payload.reward_title.strip()
+    card.stamps_required = payload.stamps_required
+    card.points_per_visit = payload.points_per_visit
+    card.points_required = payload.points_required
+    if payload.levels_config is not None:
+        card.levels_config = json.dumps([lvl.model_dump() for lvl in payload.levels_config])
+
+    db.commit()
+    db.refresh(card)
+    return CardOut.model_validate(card)
+
+
+@app.post("/api/upload-logo")
+async def upload_logo(
+    file: UploadFile = File(...),
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    ext = (file.filename or "logo.png").split(".")[-1].lower()
+    mime_map = {
+        "png": "image/png",
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "webp": "image/webp",
+        "svg": "image/svg+xml",
+    }
+    if ext not in mime_map:
+        raise HTTPException(status_code=400, detail="Unsupported image format")
+
+    content = await file.read()
+    if len(content) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Logo must be under 2MB")
+
+    # Store as a data URI so uploaded logos survive ephemeral cloud container restarts.
+    encoded = base64.b64encode(content).decode("ascii")
+    logo_url = f"data:{mime_map[ext]};base64,{encoded}"
+    merchant.logo_url = logo_url
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.merchant_id == merchant.id).first()
+    if card:
+        card.logo_url = logo_url
+    db.commit()
+    return {"logo_url": logo_url}
+
+
+# ─── QR Code PNG Helper ─────────────────────────────────────────────────────────
+
+@app.get("/api/qr")
+def generate_qr_png(data: str = Query(..., min_length=1)):
+    img = qrcode.make(data)
+    buf = io.BytesIO()
+    img.save(buf)
+    return Response(content=buf.getvalue(), media_type="image/png")
+
+
+# ─── Public Customer Join & Wallet Pass ─────────────────────────────────────────
+
+@app.get("/api/public/join/{join_code}", response_model=PublicJoinInfo)
+def get_public_join_info(join_code: str, db: Session = Depends(get_db)):
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.join_code == join_code).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Loyalty card not found")
+    merchant = db.query(Merchant).filter(Merchant.id == card.merchant_id).first()
+    return PublicJoinInfo(
+        business_name=merchant.business_name,
+        logo_url=card.logo_url or merchant.logo_url,
+        card_type=card.card_type,
+        card_color=card.card_color,
+        reward_title=card.reward_title,
+        stamps_required=card.stamps_required,
+        points_per_visit=card.points_per_visit,
+        points_required=card.points_required,
+        levels_config=card.levels_config,
+        join_code=card.join_code,
+    )
+
+
+@app.post("/api/public/join/{join_code}")
+def join_loyalty_card(
+    join_code: str,
+    payload: PublicJoinRequest,
+    db: Session = Depends(get_db),
+):
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.join_code == join_code).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Loyalty card not found")
+
+    existing = (
+        db.query(Customer)
+        .filter(
+            Customer.card_id == card.id,
+            Customer.email == payload.email.lower(),
+        )
+        .first()
+    )
+    if existing:
+        existing.name = payload.name.strip()
+        existing.marketing_opt_in = payload.marketing_opt_in
+        db.commit()
+        db.refresh(existing)
+        return {"pass_token": existing.pass_token, "customer": CustomerOut.model_validate(existing)}
+
+    customer = Customer(
+        merchant_id=card.merchant_id,
+        card_id=card.id,
+        name=payload.name.strip(),
+        email=payload.email.lower(),
+        marketing_opt_in=payload.marketing_opt_in,
+        pass_token=uuid.uuid4().hex[:16],
+        stamps_count=0,
+        points_balance=0,
+        visits_count=0,
+        tier_level=compute_tier(0, card.levels_config),
+    )
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
+    return {"pass_token": customer.pass_token, "customer": CustomerOut.model_validate(customer)}
+
+
+@app.get("/api/public/pass/{pass_token}")
+def get_public_pass(pass_token: str, request: Request, db: Session = Depends(get_db)):
+    customer = db.query(Customer).filter(Customer.pass_token == pass_token).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Pass not found")
+
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.id == customer.card_id).first()
+    merchant = db.query(Merchant).filter(Merchant.id == customer.merchant_id).first()
+    shop = db.query(Shop).filter(Shop.merchant_id == customer.merchant_id).first()
+    messages = (
+        db.query(Message)
+        .filter(Message.merchant_id == customer.merchant_id)
+        .order_by(Message.sent_at.desc())
+        .limit(5)
+        .all()
+    )
+
+    public_base = os.environ.get("PUBLIC_APP_URL", "").strip().rstrip("/") or str(request.base_url).rstrip("/")
+    return {
+        "customer": CustomerOut.model_validate(customer),
+        "card": CardOut.model_validate(card),
+        "merchant": {
+            "business_name": merchant.business_name,
+            "slug": merchant.slug,
+            "logo_url": card.logo_url or merchant.logo_url,
+        },
+        "shop": ShopOut.model_validate(shop) if shop else None,
+        "messages": [MessageOut.model_validate(m) for m in messages],
+        "wallet_stubs": {
+            "google": build_google_wallet_stub(merchant, card, customer, public_base),
+            "apple": build_apple_wallet_stub(merchant, card, customer, shop),
+        },
+    }
+
+
+@app.get("/api/wallet/google/{pass_token}")
+def get_google_wallet_payload(pass_token: str, request: Request, db: Session = Depends(get_db)):
+    customer = db.query(Customer).filter(Customer.pass_token == pass_token).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Pass not found")
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.id == customer.card_id).first()
+    merchant = db.query(Merchant).filter(Merchant.id == customer.merchant_id).first()
+    public_base = os.environ.get("PUBLIC_APP_URL", "").strip().rstrip("/") or str(request.base_url).rstrip("/")
+    return build_google_wallet_stub(merchant, card, customer, public_base)
+
+
+@app.get("/api/wallet/apple/{pass_token}")
+def get_apple_wallet_payload(pass_token: str, db: Session = Depends(get_db)):
+    customer = db.query(Customer).filter(Customer.pass_token == pass_token).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Pass not found")
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.id == customer.card_id).first()
+    merchant = db.query(Merchant).filter(Merchant.id == customer.merchant_id).first()
+    shop = db.query(Shop).filter(Shop.merchant_id == customer.merchant_id).first()
+    return build_apple_wallet_stub(merchant, card, customer, shop)
+
+
+# ─── Merchant Scan & Stamp ──────────────────────────────────────────────────────
+
+def resolve_customer_for_merchant(token_or_url: str, merchant_id: int, db: Session) -> Customer:
+    clean = token_or_url.strip()
+    if "/pass/" in clean:
+        clean = clean.split("/pass/")[-1].split("?")[0].strip("/")
+
+    customer = (
+        db.query(Customer)
+        .filter(
+            Customer.merchant_id == merchant_id,
+            (Customer.pass_token == clean) | (Customer.email == clean.lower()),
+        )
+        .first()
+    )
+    if not customer:
+        raise HTTPException(status_code=404, detail="Cardholder not found for this shop")
+    return customer
+
+
+@app.get("/api/scan/lookup")
+def scan_lookup(
+    token: str = Query(..., min_length=1),
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    customer = resolve_customer_for_merchant(token, merchant.id, db)
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.id == customer.card_id).first()
+    return {
+        "customer": CustomerOut.model_validate(customer),
+        "card": CardOut.model_validate(card),
+    }
+
+
+@app.post("/api/scan/stamp")
+def scan_stamp(
+    payload: ScanActionRequest,
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    customer = resolve_customer_for_merchant(payload.pass_token, merchant.id, db)
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.id == customer.card_id).first()
+
+    now = datetime.now(timezone.utc)
+    last_stamped = ensure_utc(customer.last_stamped_at)
+    if last_stamped and (now - last_stamped) < timedelta(seconds=60):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Already stamped a minute ago",
+        )
+
+    customer.visits_count += 1
+    customer.last_stamped_at = now
+    customer.last_visit_at = now
+
+    if card.card_type == "stamps":
+        delta = payload.amount or 1
+        customer.stamps_count += delta
+        if customer.stamps_count >= card.stamps_required:
+            customer.rewards_earned += 1
+        tx_type = "stamp"
+        note = f"+{delta} Stamp"
+    elif card.card_type == "points":
+        delta = payload.amount or card.points_per_visit
+        customer.points_balance += delta
+        if customer.points_balance >= card.points_required:
+            customer.rewards_earned += 1
+        tx_type = "points"
+        note = f"+{delta} Points"
+    else:
+        delta = 1
+        old_tier = customer.tier_level
+        new_tier = compute_tier(customer.visits_count, card.levels_config)
+        customer.tier_level = new_tier
+        customer.stamps_count += 1
+        tx_type = "tier_upgrade" if new_tier != old_tier else "stamp"
+        note = f"Upgraded to {new_tier}" if new_tier != old_tier else "Visit recorded"
+
+    tx = Transaction(
+        merchant_id=merchant.id,
+        customer_id=customer.id,
+        card_id=card.id,
+        type=tx_type,
+        delta=delta,
+        note=note,
+        created_at=now,
+    )
+    db.add(tx)
+    db.commit()
+    db.refresh(customer)
+
+    return {
+        "message": f"{note} added",
+        "customer": CustomerOut.model_validate(customer),
+        "card": CardOut.model_validate(card),
+    }
+
+
+@app.post("/api/scan/redeem")
+def scan_redeem(
+    payload: ScanActionRequest,
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    customer = resolve_customer_for_merchant(payload.pass_token, merchant.id, db)
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.id == customer.card_id).first()
+
+    if card.card_type == "stamps":
+        if customer.stamps_count < card.stamps_required:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Needs {card.stamps_required - customer.stamps_count} more stamps to redeem",
+            )
+        customer.stamps_count -= card.stamps_required
+    elif card.card_type == "points":
+        if customer.points_balance < card.points_required:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Needs {card.points_required - customer.points_balance} more points to redeem",
+            )
+        customer.points_balance -= card.points_required
+
+    customer.rewards_redeemed += 1
+    tx = Transaction(
+        merchant_id=merchant.id,
+        customer_id=customer.id,
+        card_id=card.id,
+        type="reward_redeemed",
+        delta=1,
+        note=f"Redeemed: {card.reward_title}",
+    )
+    db.add(tx)
+    db.commit()
+    db.refresh(customer)
+
+    return {
+        "message": f"Reward given: {card.reward_title}",
+        "customer": CustomerOut.model_validate(customer),
+    }
+
+
+# ─── Customers ──────────────────────────────────────────────────────────────────
+
+@app.get("/api/customers")
+def list_customers(
+    q: str = Query(default=""),
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Customer).filter(Customer.merchant_id == merchant.id)
+    if q.strip():
+        like = f"%{q.strip()}%"
+        query = query.filter((Customer.name.ilike(like)) | (Customer.email.ilike(like)))
+    customers = query.order_by(Customer.created_at.desc()).all()
+    return [CustomerOut.model_validate(c) for c in customers]
+
+
+# ─── Messages (Push Offers) ─────────────────────────────────────────────────────
+
+@app.get("/api/messages")
+def list_messages(
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    cardholders_count = (
+        db.query(Customer)
+        .filter(Customer.merchant_id == merchant.id, Customer.marketing_opt_in.is_(True))
+        .count()
+    )
+    msgs = (
+        db.query(Message)
+        .filter(Message.merchant_id == merchant.id)
+        .order_by(Message.sent_at.desc())
+        .all()
+    )
+    return {
+        "audience_count": cardholders_count,
+        "messages": [MessageOut.model_validate(m) for m in msgs],
+    }
+
+
+@app.post("/api/messages", response_model=MessageOut)
+def send_message(
+    payload: MessageCreate,
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    recipients = (
+        db.query(Customer)
+        .filter(Customer.merchant_id == merchant.id, Customer.marketing_opt_in.is_(True))
+        .count()
+    )
+    msg = Message(
+        merchant_id=merchant.id,
+        title=payload.title.strip() or merchant.business_name,
+        body=payload.body.strip(),
+        audience=payload.audience,
+        recipients_count=recipients,
+    )
+    db.add(msg)
+    db.commit()
+    db.refresh(msg)
+    return MessageOut.model_validate(msg)
+
+
+# ─── Shops (Geopush) ────────────────────────────────────────────────────────────
+
+@app.get("/api/shops/current", response_model=ShopOut)
+def get_current_shop(
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    shop = db.query(Shop).filter(Shop.merchant_id == merchant.id).first()
+    if not shop:
+        shop = Shop(
+            merchant_id=merchant.id,
+            name=merchant.business_name,
+            address="",
+            latitude=23.0225,
+            longitude=72.5714,
+            radius_meters=150,
+            nearby_enabled=True,
+            nearby_message="Paas hi ho? Aaj ki coffee pe stamp pakka.",
+        )
+        db.add(shop)
+        db.commit()
+        db.refresh(shop)
+    return ShopOut.model_validate(shop)
+
+
+@app.put("/api/shops/current", response_model=ShopOut)
+def update_current_shop(
+    payload: ShopUpdate,
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    shop = db.query(Shop).filter(Shop.merchant_id == merchant.id).first()
+    if not shop:
+        shop = Shop(merchant_id=merchant.id, name=payload.name)
+        db.add(shop)
+
+    shop.name = payload.name.strip()
+    shop.address = payload.address.strip()
+    shop.latitude = payload.latitude
+    shop.longitude = payload.longitude
+    shop.radius_meters = payload.radius_meters
+    shop.nearby_enabled = payload.nearby_enabled
+    shop.nearby_message = payload.nearby_message.strip()
+
+    db.commit()
+    db.refresh(shop)
+    return ShopOut.model_validate(shop)
+
+
+# ─── Reports & Analytics ────────────────────────────────────────────────────────
+
+@app.get("/api/reports")
+def get_reports(
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    thirty_days_ago = now - timedelta(days=30)
+    sixty_days_ago = now - timedelta(days=60)
+
+    new_customers_30 = (
+        db.query(Customer)
+        .filter(Customer.merchant_id == merchant.id, Customer.created_at >= thirty_days_ago)
+        .count()
+    )
+    prev_customers_30 = (
+        db.query(Customer)
+        .filter(
+            Customer.merchant_id == merchant.id,
+            Customer.created_at >= sixty_days_ago,
+            Customer.created_at < thirty_days_ago,
+        )
+        .count()
+    )
+
+    stamps_30 = (
+        db.query(func.coalesce(func.sum(Transaction.delta), 0))
+        .filter(
+            Transaction.merchant_id == merchant.id,
+            Transaction.type.in_(["stamp", "tier_upgrade"]),
+            Transaction.created_at >= thirty_days_ago,
+        )
+        .scalar()
+    )
+    prev_stamps_30 = (
+        db.query(func.coalesce(func.sum(Transaction.delta), 0))
+        .filter(
+            Transaction.merchant_id == merchant.id,
+            Transaction.type.in_(["stamp", "tier_upgrade"]),
+            Transaction.created_at >= sixty_days_ago,
+            Transaction.created_at < thirty_days_ago,
+        )
+        .scalar()
+    )
+
+    rewards_30 = (
+        db.query(Transaction)
+        .filter(
+            Transaction.merchant_id == merchant.id,
+            Transaction.type == "reward_redeemed",
+            Transaction.created_at >= thirty_days_ago,
+        )
+        .count()
+    )
+    prev_rewards_30 = (
+        db.query(Transaction)
+        .filter(
+            Transaction.merchant_id == merchant.id,
+            Transaction.type == "reward_redeemed",
+            Transaction.created_at >= sixty_days_ago,
+            Transaction.created_at < thirty_days_ago,
+        )
+        .count()
+    )
+
+    def pct_change(curr: int, prev: int) -> int:
+        if prev <= 0:
+            return 100 if curr > 0 else 0
+        return round(((curr - prev) / prev) * 100)
+
+    # 12-week bar chart (W1..W12)
+    txs = (
+        db.query(Transaction)
+        .filter(
+            Transaction.merchant_id == merchant.id,
+            Transaction.created_at >= now - timedelta(weeks=12),
+        )
+        .all()
+    )
+    weekly = [0] * 12
+    for tx in txs:
+        created = ensure_utc(tx.created_at)
+        days_ago = max(0, (now - created).days)
+        week_from_end = min(11, days_ago // 7)
+        idx = 11 - week_from_end
+        weekly[idx] += 1
+
+    return {
+        "period_label": now.strftime("%B %Y"),
+        "kpis": {
+            "new_customers": {
+                "value": new_customers_30,
+                "change_pct": pct_change(new_customers_30, prev_customers_30),
+            },
+            "stamps_given": {
+                "value": int(stamps_30 or 0),
+                "change_pct": pct_change(int(stamps_30 or 0), int(prev_stamps_30 or 0)),
+            },
+            "rewards": {
+                "value": rewards_30,
+                "change_pct": pct_change(rewards_30, prev_rewards_30),
+            },
+        },
+        "visits_per_week": [
+            {"label": f"W{i + 1}", "visits": weekly[i], "is_current": i == 11}
+            for i in range(12)
+        ],
+    }

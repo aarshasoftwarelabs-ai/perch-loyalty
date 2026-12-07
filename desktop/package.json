@@ -1,0 +1,37 @@
+{
+  "name": "perch-loyalty-desktop",
+  "version": "1.0.0",
+  "description": "Perch Loyalty Desktop Software for Cafes & Restaurants",
+  "main": "main.js",
+  "scripts": {
+    "prepare-ui": "node scripts/prepare-renderer.js",
+    "start": "node scripts/prepare-renderer.js && electron .",
+    "dist": "node scripts/prepare-renderer.js && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.perch.loyalty",
+    "productName": "Perch Loyalty",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Perch Loyalty"
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  }
+}
