@@ -34,6 +34,11 @@ export function clearToken() {
   localStorage.removeItem(TOKEN_KEY);
 }
 
+export function warmUpBackend() {
+  if (!API_BASE) return;
+  fetch(`${API_BASE}/api/health`).catch(() => {});
+}
+
 export async function apiRequest(path, options = {}) {
   const token = getToken();
   const isFormData = options.body instanceof FormData;
@@ -44,10 +49,21 @@ export async function apiRequest(path, options = {}) {
   };
 
   const targetUrl = path.startsWith('http') ? path : `${API_BASE}${path}`;
-  const res = await fetch(targetUrl, {
-    ...options,
-    headers,
-  });
+  if (window.location.protocol === 'file:' && !targetUrl.startsWith('http')) {
+    throw new Error('Backend server URL (VITE_API_URL) is not configured in this desktop build.');
+  }
+
+  let res;
+  try {
+    res = await fetch(targetUrl, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new Error(
+      `Cannot connect to server (${API_BASE || window.location.origin}). Check internet or wait 30 seconds for free server wake-up and try again.`
+    );
+  }
 
   if (res.status === 401 && !path.startsWith('/api/auth/')) {
     clearToken();

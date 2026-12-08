@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BrowserRouter, HashRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { apiRequest, clearToken, getToken } from './api';
+import { apiRequest, clearToken, getToken, warmUpBackend } from './api';
 import DashboardLayout from './components/DashboardLayout';
 import AuthPage from './pages/AuthPage';
 import CardsPage from './pages/CardsPage';
@@ -25,6 +25,7 @@ export default function App() {
   const [checking, setChecking] = useState(Boolean(getToken()));
 
   useEffect(() => {
+    warmUpBackend();
     if (!getToken()) {
       setChecking(false);
       return;
