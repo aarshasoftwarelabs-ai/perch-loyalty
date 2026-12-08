@@ -182,17 +182,37 @@ export default function ShopsPage({ merchant }) {
               />
             </div>
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-[#5E7066] mb-1">
-                Geofence Radius (m)
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-bold uppercase tracking-wider text-[#5E7066]">
+                  Geofence Radius
+                </label>
+                <span className="text-xs font-extrabold text-[#143628]">{radiusMeters} m</span>
+              </div>
               <input
-                type="number"
+                type="range"
                 min={50}
                 max={2000}
-                value={radiusMeters}
-                onChange={(e) => setRadiusMeters(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-[#D4DFD8] bg-[#FAFBF9] text-sm"
+                step={25}
+                value={Math.min(2000, Math.max(50, Number(radiusMeters) || 150))}
+                onChange={(e) => setRadiusMeters(Number(e.target.value))}
+                className="w-full accent-[#143628] cursor-pointer"
               />
+              <div className="flex items-center gap-1.5 mt-1.5">
+                {[100, 150, 300, 500, 1000].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setRadiusMeters(preset)}
+                    className={`px-2 py-0.5 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                      Number(radiusMeters) === preset
+                        ? 'bg-[#143628] text-white'
+                        : 'bg-[#EEF3EF] text-[#4B6155] hover:bg-[#DCE7DF]'
+                    }`}
+                  >
+                    {preset >= 1000 ? '1km' : `${preset}m`}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="sm:col-span-2">
               <label className="block text-xs font-bold uppercase tracking-wider text-[#5E7066] mb-1">

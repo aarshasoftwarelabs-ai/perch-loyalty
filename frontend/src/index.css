@@ -3,7 +3,7 @@
 @layer base {
   body {
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    background-color: #f4f7f4;
+    background-color: #f6f8f6;
     color: #111c16;
   }
 }
@@ -21,23 +21,9 @@
   border-radius: 999px;
 }
 
-/* Print only the Counter QR Standee Poster cleanly */
-@media print {
-  body * {
-    visibility: hidden !important;
-  }
-  #counter-qr-poster,
-  #counter-qr-poster * {
-    visibility: visible !important;
-  }
-  #counter-qr-poster {
-    position: fixed !important;
-    inset: 0 !important;
-    margin: auto !important;
-    width: 360px !important;
-    height: fit-content !important;
-    box-shadow: none !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
+@keyframes perchPing {
+  75%, 100% {
+    transform: scale(1.75);
+    opacity: 0;
   }
 }

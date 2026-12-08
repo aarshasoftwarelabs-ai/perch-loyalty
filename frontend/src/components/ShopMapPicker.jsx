@@ -1,7 +1,37 @@
 import React, { useEffect, useRef, useState } from 'react';
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
-import { Crosshair, Loader2, Search } from 'lucide-react';
+import { Map as MapLibreMap, Marker as MapLibreMarker } from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { Crosshair, Loader2, Minus, Plus, Search } from 'lucide-react';
+
+const STYLE_URLS = {
+  perchPrimary: 'https://tiles.openfreemap.org/styles/liberty',
+  perchFallback: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json',
+  dark: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+};
+
+const SATELLITE_STYLE = {
+  version: 8,
+  sources: {
+    'esri-satellite': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      attribution: 'Tiles &copy; Esri',
+      maxzoom: 19,
+    },
+  },
+  layers: [
+    {
+      id: 'esri-satellite-layer',
+      type: 'raster',
+      source: 'esri-satellite',
+      minzoom: 0,
+      maxzoom: 20,
+    },
+  ],
+};
 
 function clampCoords(lat, lng) {
   const safeLat = Number.isFinite(lat) && lat >= -90 && lat <= 90 ? lat : 23.0225;
@@ -9,15 +39,93 @@ function clampCoords(lat, lng) {
   return [safeLat, safeLng];
 }
 
-function createPinIcon() {
-  return L.divIcon({
-    className: 'perch-map-pin',
-    html: `<div style="width:34px;height:34px;border-radius:9999px;background:#143628;color:#ffffff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 16px rgba(20,54,40,0.35);border:2.5px solid #ffffff;">
+function clampRadius(radiusMeters) {
+  return Number.isFinite(radiusMeters) ? Math.min(2000, Math.max(50, radiusMeters)) : 150;
+}
+
+function createGeofenceGeoJSON(lat, lng, radiusMeters, steps = 64) {
+  const coords = [];
+  const earthRadius = 6371000;
+  const latRad = (lat * Math.PI) / 180;
+  const lngRad = (lng * Math.PI) / 180;
+  const angularDist = radiusMeters / earthRadius;
+
+  for (let i = 0; i <= steps; i += 1) {
+    const bearing = (i * 2 * Math.PI) / steps;
+    const pLat = Math.asin(
+      Math.sin(latRad) * Math.cos(angularDist) +
+        Math.cos(latRad) * Math.sin(angularDist) * Math.cos(bearing)
+    );
+    const pLng =
+      lngRad +
+      Math.atan2(
+        Math.sin(bearing) * Math.sin(angularDist) * Math.cos(latRad),
+        Math.cos(angularDist) - Math.sin(latRad) * Math.sin(pLat)
+      );
+    coords.push([(pLng * 180) / Math.PI, (pLat * 180) / Math.PI]);
+  }
+
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        geometry: {
+          type: 'Polygon',
+          coordinates: [coords],
+        },
+        properties: {},
+      },
+    ],
+  };
+}
+
+function createMarkerElement() {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'position:relative;width:42px;height:42px;cursor:grab;';
+  wrap.innerHTML = `
+    <span style="position:absolute;inset:2px;border-radius:9999px;background:rgba(20,54,40,0.32);animation:perchPing 2s cubic-bezier(0,0,0.2,1) infinite;"></span>
+    <div style="position:relative;width:36px;height:36px;margin:3px;border-radius:9999px;background:#143628;color:#ffffff;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 20px rgba(17,28,22,0.38);border:2.5px solid #ffffff;">
       <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/></svg>
-    </div>`,
-    iconSize: [34, 34],
-    iconAnchor: [17, 34],
-  });
+    </div>
+  `;
+  return wrap;
+}
+
+function customizePerchStyle(styleJson) {
+  if (!styleJson || !Array.isArray(styleJson.layers)) return styleJson;
+  const cloned = JSON.parse(JSON.stringify(styleJson));
+  for (const layer of cloned.layers) {
+    const id = (layer.id || '').toLowerCase();
+    if (layer.type === 'background' && layer.paint) {
+      layer.paint['background-color'] = '#F3F6F3';
+    } else if (layer.type === 'fill' && layer.paint) {
+      if (id.includes('water')) {
+        layer.paint['fill-color'] = '#C9E2DC';
+      } else if (id.includes('park') || id.includes('grass') || id.includes('wood') || id.includes('green')) {
+        layer.paint['fill-color'] = '#D9EBDD';
+      } else if (id.includes('building')) {
+        layer.paint['fill-color'] = '#E2E9E3';
+      }
+    } else if (layer.type === 'fill-extrusion' && layer.paint && id.includes('building')) {
+      layer.paint['fill-extrusion-color'] = '#DCE5DE';
+    }
+  }
+  return cloned;
+}
+
+async function resolveMapStyle(mode) {
+  if (mode === 'satellite') return SATELLITE_STYLE;
+  if (mode === 'dark') return STYLE_URLS.dark;
+
+  try {
+    const res = await fetch(STYLE_URLS.perchPrimary);
+    if (!res.ok) throw new Error('Primary style unavailable');
+    const json = await res.json();
+    return customizePerchStyle(json);
+  } catch {
+    return STYLE_URLS.perchFallback;
+  }
 }
 
 export default function ShopMapPicker({
@@ -31,147 +139,219 @@ export default function ShopMapPicker({
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const markerRef = useRef(null);
-  const circleRef = useRef(null);
   const onChangeRef = useRef(onLocationChange);
-  useEffect(() => {
-    onChangeRef.current = onLocationChange;
-  }, [onLocationChange]);
+  const latestCoordsRef = useRef({ lat: latitude, lng: longitude, radius: radiusMeters });
+  const mapModeRef = useRef('perch');
 
+  const [mapMode, setMapMode] = useState('perch'); // 'perch' | 'dark' | 'satellite'
+  const [is3D, setIs3D] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
   const [results, setResults] = useState([]);
   const [mapNotice, setMapNotice] = useState('');
+  const [mapError, setMapError] = useState('');
 
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+    onChangeRef.current = onLocationChange;
+  }, [onLocationChange]);
 
-    const [initLat, initLng] = clampCoords(latitude, longitude);
-    const initRadius = Number.isFinite(radiusMeters)
-      ? Math.min(2000, Math.max(50, radiusMeters))
-      : 150;
+  useEffect(() => {
+    latestCoordsRef.current = {
+      lat: clampCoords(latitude, longitude)[0],
+      lng: clampCoords(latitude, longitude)[1],
+      radius: clampRadius(radiusMeters),
+    };
+  }, [latitude, longitude, radiusMeters]);
 
-    const map = L.map(containerRef.current, {
-      center: [initLat, initLng],
-      zoom: 16,
-      zoomControl: true,
-    });
-
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 19,
-    }).addTo(map);
-
-    const marker = L.marker([initLat, initLng], {
-      draggable: true,
-      icon: createPinIcon(),
-    }).addTo(map);
-
-    const circle = L.circle([initLat, initLng], {
-      radius: initRadius,
-      color: '#143628',
-      weight: 2,
-      fillColor: '#143628',
-      fillOpacity: 0.14,
-    }).addTo(map);
-
-    function emitPosition(lat, lng) {
-      const roundedLat = Number(lat.toFixed(6));
-      const roundedLng = Number(lng.toFixed(6));
-      marker.setLatLng([roundedLat, roundedLng]);
-      circle.setLatLng([roundedLat, roundedLng]);
-      onChangeRef.current?.(roundedLat, roundedLng);
+  function syncGeofenceLayer(map) {
+    if (!map || !map.isStyleLoaded()) return;
+    const { lat, lng, radius } = latestCoordsRef.current;
+    const data = createGeofenceGeoJSON(lat, lng, radius);
+    const existing = map.getSource('perch-geofence');
+    if (existing) {
+      existing.setData(data);
+      return;
     }
 
-    map.on('click', (e) => {
-      emitPosition(e.latlng.lat, e.latlng.lng);
-      setMapNotice('');
+    const isDarkOrSat = mapModeRef.current === 'dark' || mapModeRef.current === 'satellite';
+    map.addSource('perch-geofence', { type: 'geojson', data });
+    map.addLayer({
+      id: 'perch-geofence-fill',
+      type: 'fill',
+      source: 'perch-geofence',
+      paint: {
+        'fill-color': isDarkOrSat ? '#34D399' : '#143628',
+        'fill-opacity': isDarkOrSat ? 0.2 : 0.14,
+      },
     });
-
-    marker.on('dragend', () => {
-      const pos = marker.getLatLng();
-      emitPosition(pos.lat, pos.lng);
-      setMapNotice('');
+    map.addLayer({
+      id: 'perch-geofence-outline',
+      type: 'line',
+      source: 'perch-geofence',
+      paint: {
+        'line-color': isDarkOrSat ? '#6EE7B7' : '#143628',
+        'line-width': 2.2,
+      },
     });
+  }
 
-    mapRef.current = map;
-    markerRef.current = marker;
-    circleRef.current = circle;
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return undefined;
+    let cancelled = false;
 
-    const resizeTimer = setTimeout(() => {
-      map.invalidateSize();
-    }, 150);
+    const [initLat, initLng] = clampCoords(latitude, longitude);
+
+    async function initMap() {
+      try {
+        const initialStyle = await resolveMapStyle('perch');
+        if (cancelled || !containerRef.current) return;
+
+        const map = new MapLibreMap({
+          container: containerRef.current,
+          style: initialStyle,
+          center: [initLng, initLat],
+          zoom: 16,
+          pitch: 35,
+          bearing: 0,
+          attributionControl: false,
+        });
+
+        const marker = new MapLibreMarker({
+          element: createMarkerElement(),
+          draggable: true,
+          anchor: 'center',
+        })
+          .setLngLat([initLng, initLat])
+          .addTo(map);
+
+        function updatePosition(newLat, newLng) {
+          const roundedLat = Number(newLat.toFixed(6));
+          const roundedLng = Number(newLng.toFixed(6));
+          latestCoordsRef.current.lat = roundedLat;
+          latestCoordsRef.current.lng = roundedLng;
+          marker.setLngLat([roundedLng, roundedLat]);
+          const src = map.getSource('perch-geofence');
+          if (src) {
+            src.setData(
+              createGeofenceGeoJSON(roundedLat, roundedLng, latestCoordsRef.current.radius)
+            );
+          }
+          onChangeRef.current?.(roundedLat, roundedLng);
+        }
+
+        map.on('style.load', () => {
+          syncGeofenceLayer(map);
+        });
+
+        map.on('click', (e) => {
+          updatePosition(e.lngLat.lat, e.lngLat.lng);
+          setMapNotice('');
+          setResults([]);
+        });
+
+        marker.on('dragend', () => {
+          const pos = marker.getLngLat();
+          updatePosition(pos.lat, pos.lng);
+          setMapNotice('');
+        });
+
+        mapRef.current = map;
+        markerRef.current = marker;
+
+        setTimeout(() => map.resize(), 120);
+      } catch {
+        if (!cancelled) {
+          setMapError('Unable to initialize interactive 3D map on this device.');
+        }
+      }
+    }
+
+    initMap();
 
     let observer;
     if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
       observer = new ResizeObserver(() => {
-        map.invalidateSize();
+        mapRef.current?.resize();
       });
       observer.observe(containerRef.current);
     }
 
     return () => {
-      clearTimeout(resizeTimer);
+      cancelled = true;
       observer?.disconnect();
-      map.remove();
-      mapRef.current = null;
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
       markerRef.current = null;
-      circleRef.current = null;
     };
-    // Map initializes once on mount; external coordinate/radius updates sync in the effect below.
+    // Initializes MapLibre instance once on mount; external coordinate/style updates sync below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     const map = mapRef.current;
     const marker = markerRef.current;
-    const circle = circleRef.current;
-    if (!map || !marker || !circle) return;
+    if (!map || !marker) return;
 
     const [safeLat, safeLng] = clampCoords(latitude, longitude);
-    const safeRadius = Number.isFinite(radiusMeters)
-      ? Math.min(2000, Math.max(50, radiusMeters))
-      : 150;
+    const safeRadius = clampRadius(radiusMeters);
 
-    const prev = marker.getLatLng();
+    const prev = marker.getLngLat();
     const moved =
       Math.abs(prev.lat - safeLat) > 0.00001 || Math.abs(prev.lng - safeLng) > 0.00001;
 
-    marker.setLatLng([safeLat, safeLng]);
-    circle.setLatLng([safeLat, safeLng]);
-    circle.setRadius(safeRadius);
+    marker.setLngLat([safeLng, safeLat]);
+    const src = map.getSource('perch-geofence');
+    if (src) {
+      src.setData(createGeofenceGeoJSON(safeLat, safeLng, safeRadius));
+    }
 
     if (moved) {
-      map.setView([safeLat, safeLng], Math.max(map.getZoom(), 15), { animate: true });
+      map.flyTo({
+        center: [safeLng, safeLat],
+        zoom: Math.max(map.getZoom(), 15.8),
+        speed: 1.4,
+      });
     }
   }, [latitude, longitude, radiusMeters]);
 
-  async function handleSearch() {
-    const q = searchQuery.trim();
+  async function switchMapMode(nextMode) {
+    mapModeRef.current = nextMode;
+    setMapMode(nextMode);
+    const map = mapRef.current;
+    if (!map) return;
+    const style = await resolveMapStyle(nextMode);
+    map.setStyle(style);
+  }
+
+  function toggle3D() {
+    const next = !is3D;
+    setIs3D(next);
+    mapRef.current?.easeTo({ pitch: next ? 35 : 0, duration: 400 });
+  }
+
+  async function runSearch(queryText) {
+    const q = queryText.trim();
     if (!q) return;
     setSearching(true);
     setMapNotice('');
-    setResults([]);
     try {
       const res = await fetch(
         `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`,
         { headers: { Accept: 'application/json' } }
       );
-      if (!res.ok) {
-        throw new Error('Location search failed');
-      }
+      if (!res.ok) throw new Error('Search failed');
       const list = await res.json();
       if (!Array.isArray(list) || list.length === 0) {
-        setMapNotice('No matching location found. Try city or area name, or click directly on the map.');
+        setResults([]);
+        setMapNotice('No matching place found. Try street or city name, or click on the map.');
         return;
       }
-      if (list.length === 1) {
-        selectPlace(list[0]);
-      } else {
-        setResults(list);
-      }
+      setResults(list);
     } catch {
-      setMapNotice('Search unavailable right now. Click or drag the pin on the map.');
+      setMapNotice('Location search unavailable. Click or drag the pin directly on the map.');
     } finally {
       setSearching(false);
     }
@@ -190,7 +370,7 @@ export default function ShopMapPicker({
 
   function handleDetectLocation() {
     if (!navigator.geolocation) {
-      setMapNotice('GPS geolocation is not supported on this device. Search your address above.');
+      setMapNotice('GPS not available on this device. Search your café location above.');
       return;
     }
     setLocating(true);
@@ -204,7 +384,7 @@ export default function ShopMapPicker({
       },
       () => {
         setLocating(false);
-        setMapNotice('Location permission off on this PC. Search your café area above or click on the map.');
+        setMapNotice('Location access is off on this PC. Search your area above or click on the map.');
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
     );
@@ -212,75 +392,171 @@ export default function ShopMapPicker({
 
   return (
     <div className="space-y-2.5">
-      {/* Search & GPS Toolbar (uses div, never nested form) */}
-      <div className="flex flex-col sm:flex-row gap-2">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-[#6B8074] absolute left-3.5 top-2.5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                handleSearch();
-              }
-            }}
-            placeholder="Search café area, street, or city..."
-            className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#D4DFD8] bg-[#FAFBF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#143628]"
-          />
+      <div className="relative rounded-3xl overflow-hidden border border-[#D4DFD8] bg-[#E7EFEA] shadow-sm">
+        {/* Map Canvas */}
+        {mapError ? (
+          <div className="h-80 flex items-center justify-center p-6 text-xs font-semibold text-[#5E7066]">
+            {mapError}
+          </div>
+        ) : (
+          <div ref={containerRef} className="h-80 w-full z-0" />
+        )}
+
+        {/* Top-Left Floating Glass Search Bar */}
+        <div className="absolute top-3 left-3 right-3 sm:right-auto sm:w-72 z-10 space-y-1.5">
+          <div className="flex items-center gap-1.5 bg-white/92 backdrop-blur-md border border-[#DCE5DF] rounded-2xl px-3 py-1.5 shadow-md">
+            <Search className="w-4 h-4 text-[#5E7066] shrink-0" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  runSearch(searchQuery);
+                }
+              }}
+              placeholder="Search café area or city..."
+              className="w-full bg-transparent text-xs font-medium text-[#111C16] placeholder:text-[#7D9186] focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={searching}
+              onClick={() => runSearch(searchQuery)}
+              className="px-2.5 py-1 rounded-xl bg-[#143628] text-white text-[11px] font-bold hover:bg-[#1B4735] cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              {searching ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Go'}
+            </button>
+          </div>
+
+          {results.length > 0 && (
+            <div className="rounded-2xl bg-white/95 backdrop-blur-md border border-[#D4DFD8] divide-y divide-[#EEF3EF] shadow-lg max-h-44 overflow-auto">
+              {results.map((item) => (
+                <button
+                  key={item.place_id}
+                  type="button"
+                  onClick={() => selectPlace(item)}
+                  className="w-full text-left px-3 py-2 text-[11px] font-medium text-[#111C16] hover:bg-[#E7F0EA] transition cursor-pointer"
+                >
+                  {item.display_name}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-        <div className="flex gap-2">
+
+        {/* Top-Right Floating Style Switcher (Perch / Dark / Satellite + 3D) */}
+        <div className="hidden sm:flex items-center gap-1.5 absolute top-3 right-3 z-10 bg-white/92 backdrop-blur-md border border-[#DCE5DF] rounded-2xl p-1 shadow-md">
+          {[
+            { id: 'perch', label: 'Perch' },
+            { id: 'dark', label: 'Dark' },
+            { id: 'satellite', label: 'Satellite' },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => switchMapMode(opt.id)}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                mapMode === opt.id
+                  ? 'bg-[#143628] text-white shadow-sm'
+                  : 'text-[#4B6155] hover:bg-[#EEF3EF]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+          {mapMode !== 'satellite' && (
+            <button
+              type="button"
+              onClick={toggle3D}
+              className={`px-2 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                is3D ? 'bg-[#F7B955] text-[#111C16]' : 'text-[#4B6155] hover:bg-[#EEF3EF]'
+              }`}
+              title="Toggle 3D tilt"
+            >
+              3D
+            </button>
+          )}
+        </div>
+
+        {/* Bottom-Right Custom Zoom + GPS Buttons */}
+        <div className="absolute bottom-3 right-3 z-10 flex flex-col gap-1.5">
           <button
             type="button"
-            disabled={searching}
-            onClick={handleSearch}
-            className="px-3.5 py-2 rounded-xl bg-[#EEF3EF] hover:bg-[#E0EAE3] text-[#143628] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-          >
-            {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-            Search
-          </button>
-          <button
-            type="button"
-            disabled={locating}
             onClick={handleDetectLocation}
-            className="px-3.5 py-2 rounded-xl bg-[#143628] hover:bg-[#1B4735] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            disabled={locating}
+            title="Detect My Location"
+            className="w-9 h-9 rounded-xl bg-white/95 backdrop-blur-md border border-[#DCE5DF] shadow-md flex items-center justify-center text-[#143628] hover:bg-[#E7F0EA] cursor-pointer disabled:opacity-60"
           >
-            {locating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Crosshair className="w-3.5 h-3.5" />}
-            My Location
+            {locating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Crosshair className="w-4 h-4" />}
           </button>
+          <div className="flex flex-col rounded-xl bg-white/95 backdrop-blur-md border border-[#DCE5DF] shadow-md overflow-hidden divide-y divide-[#EEF3EF]">
+            <button
+              type="button"
+              onClick={() => mapRef.current?.zoomIn()}
+              title="Zoom in"
+              className="w-9 h-8 flex items-center justify-center text-[#111C16] hover:bg-[#F3F7F4] cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => mapRef.current?.zoomOut()}
+              title="Zoom out"
+              className="w-9 h-8 flex items-center justify-center text-[#111C16] hover:bg-[#F3F7F4] cursor-pointer"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Bottom-Left Floating Status Pill */}
+        <div className="pointer-events-none absolute bottom-3 left-3 z-10 px-3 py-1.5 rounded-full bg-white/95 backdrop-blur-md text-[#111C16] text-[11px] font-bold shadow-md border border-[#DCE5DF] inline-flex items-center gap-1.5">
+          <span className="w-2 h-2 rounded-full bg-[#143628] animate-pulse" />
+          <span>
+            {shopName || 'Shop'} · {clampRadius(Number(radiusMeters))}m zone
+          </span>
         </div>
       </div>
 
-      {/* Search Results Dropdown */}
-      {results.length > 0 && (
-        <div className="rounded-2xl border border-[#D4DFD8] bg-white divide-y divide-[#EEF3EF] shadow-sm max-h-44 overflow-auto">
-          {results.map((item) => (
+      {/* Mobile Style Switcher Bar */}
+      <div className="flex sm:hidden items-center justify-between gap-2 bg-[#FAFBF9] border border-[#E2EAE4] rounded-2xl p-1.5">
+        <div className="flex gap-1">
+          {[
+            { id: 'perch', label: 'Perch' },
+            { id: 'dark', label: 'Dark' },
+            { id: 'satellite', label: 'Satellite' },
+          ].map((opt) => (
             <button
-              key={item.place_id}
+              key={opt.id}
               type="button"
-              onClick={() => selectPlace(item)}
-              className="w-full text-left px-3.5 py-2 text-xs text-[#111C16] hover:bg-[#F3F7F4] transition cursor-pointer"
+              onClick={() => switchMapMode(opt.id)}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer ${
+                mapMode === opt.id ? 'bg-[#143628] text-white' : 'text-[#4B6155]'
+              }`}
             >
-              {item.display_name}
+              {opt.label}
             </button>
           ))}
         </div>
-      )}
+        {mapMode !== 'satellite' && (
+          <button
+            type="button"
+            onClick={toggle3D}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer ${
+              is3D ? 'bg-[#F7B955] text-[#111C16]' : 'text-[#4B6155]'
+            }`}
+          >
+            3D
+          </button>
+        )}
+      </div>
 
       {mapNotice && (
         <div className="text-xs font-medium text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] px-3 py-2 rounded-xl">
           {mapNotice}
         </div>
       )}
-
-      {/* Interactive Leaflet Map */}
-      <div className="relative rounded-2xl overflow-hidden border border-[#D4DFD8] bg-[#E7EFEA]">
-        <div ref={containerRef} className="h-64 w-full z-0" />
-        <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-[400] px-2.5 py-1 rounded-full bg-white/95 text-[#111C16] text-[11px] font-bold shadow border border-[#E2EAE4]">
-          {shopName || 'Shop'} · {radiusMeters}m radius · Click or drag pin
-        </div>
-      </div>
     </div>
   );
 }
