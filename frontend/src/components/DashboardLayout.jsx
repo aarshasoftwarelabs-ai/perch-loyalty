@@ -102,7 +102,7 @@ export default function DashboardLayout({ merchant, onLogout }) {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-5 md:p-8 lg:p-10 max-w-6xl w-full mx-auto">
+      <main className="flex-1 p-5 md:p-7 lg:p-8 max-w-6xl w-full mx-auto">
         <Outlet />
       </main>
     </div>
