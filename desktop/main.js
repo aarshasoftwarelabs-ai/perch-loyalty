@@ -30,9 +30,9 @@ function createMainWindow() {
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
 
-  // Allow webcam access for the built-in QR code scanner on ScanPage.
+  // Allow webcam (QR scanner) and geolocation (Shops map) inside the desktop app.
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    callback(permission === 'media');
+    callback(permission === 'media' || permission === 'geolocation');
   });
 
   createMainWindow();

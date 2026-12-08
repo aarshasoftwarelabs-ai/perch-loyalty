@@ -1,58 +1,118 @@
 import React, { useEffect, useState } from 'react';
-import { Check, MapPin } from 'lucide-react';
+import { AlertCircle, Check, ExternalLink } from 'lucide-react';
 import { apiRequest } from '../api';
 import { PhoneLockScreenMockup } from '../components/PhoneMockup';
+import ShopMapPicker from '../components/ShopMapPicker';
 
 export default function ShopsPage({ merchant }) {
   const [name, setName] = useState(merchant?.business_name || 'Nexus Café');
   const [address, setAddress] = useState('');
-  const [latitude, setLatitude] = useState(23.0301);
-  const [longitude, setLongitude] = useState(72.5594);
+  const [latitude, setLatitude] = useState(23.0225);
+  const [longitude, setLongitude] = useState(72.5714);
+  const [latInput, setLatInput] = useState('23.0225');
+  const [lngInput, setLngInput] = useState('72.5714');
   const [radiusMeters, setRadiusMeters] = useState(150);
   const [nearbyEnabled, setNearbyEnabled] = useState(true);
   const [nearbyMessage, setNearbyMessage] = useState('Paas hi ho? Aaj ki coffee pe stamp pakka.');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
     apiRequest('/api/shops/current')
       .then((shop) => {
         setName(shop.name);
-        setAddress(shop.address);
+        setAddress(shop.address || '');
         setLatitude(shop.latitude);
         setLongitude(shop.longitude);
+        setLatInput(String(shop.latitude));
+        setLngInput(String(shop.longitude));
         setRadiusMeters(shop.radius_meters);
         setNearbyEnabled(shop.nearby_enabled);
         setNearbyMessage(shop.nearby_message);
       })
-      .catch(console.error);
+      .catch((err) => setErrorMsg(err.message));
   }, []);
+
+  function syncCoords(newLat, newLng) {
+    setLatitude(newLat);
+    setLongitude(newLng);
+    setLatInput(String(newLat));
+    setLngInput(String(newLng));
+  }
+
+  function handleLatChange(val) {
+    setLatInput(val);
+    const parsed = Number(val);
+    if (val.trim() !== '' && Number.isFinite(parsed) && parsed >= -90 && parsed <= 90) {
+      setLatitude(parsed);
+    }
+  }
+
+  function handleLngChange(val) {
+    setLngInput(val);
+    const parsed = Number(val);
+    if (val.trim() !== '' && Number.isFinite(parsed) && parsed >= -180 && parsed <= 180) {
+      setLongitude(parsed);
+    }
+  }
 
   async function handleSave(e) {
     e.preventDefault();
-    setSaving(true);
+    setErrorMsg('');
     setSaved(false);
+
+    const parsedLat = Number(latInput);
+    const parsedLng = Number(lngInput);
+    const parsedRadius = Number(radiusMeters);
+
+    if (!name.trim()) {
+      setErrorMsg('Please enter a shop name.');
+      return;
+    }
+    if (!Number.isFinite(parsedLat) || parsedLat < -90 || parsedLat > 90) {
+      setErrorMsg('Latitude must be between -90 and 90.');
+      return;
+    }
+    if (!Number.isFinite(parsedLng) || parsedLng < -180 || parsedLng > 180) {
+      setErrorMsg('Longitude must be between -180 and 180.');
+      return;
+    }
+    if (!Number.isFinite(parsedRadius) || parsedRadius < 50 || parsedRadius > 2000) {
+      setErrorMsg('Geofence radius must be between 50m and 2000m.');
+      return;
+    }
+    if (!nearbyMessage.trim()) {
+      setErrorMsg('Please enter a nearby reminder message.');
+      return;
+    }
+
+    setSaving(true);
     try {
-      await apiRequest('/api/shops/current', {
+      const updated = await apiRequest('/api/shops/current', {
         method: 'PUT',
         body: JSON.stringify({
-          name,
-          address,
-          latitude: Number(latitude),
-          longitude: Number(longitude),
-          radius_meters: Number(radiusMeters),
+          name: name.trim(),
+          address: address.trim().slice(0, 300),
+          latitude: parsedLat,
+          longitude: parsedLng,
+          radius_meters: Math.round(parsedRadius),
           nearby_enabled: nearbyEnabled,
-          nearby_message: nearbyMessage,
+          nearby_message: nearbyMessage.trim(),
         }),
       });
+      syncCoords(updated.latitude, updated.longitude);
+      setRadiusMeters(updated.radius_meters);
       setSaved(true);
       setTimeout(() => setSaved(false), 2200);
     } catch (err) {
-      alert(err.message);
+      setErrorMsg(err.message);
     } finally {
       setSaving(false);
     }
   }
+
+  const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${latitude},${longitude}`;
 
   return (
     <div className="space-y-6">
@@ -68,27 +128,15 @@ export default function ShopsPage({ merchant }) {
           onSubmit={handleSave}
           className="lg:col-span-7 bg-white rounded-3xl border border-[#E2EAE4] p-6 shadow-sm space-y-5"
         >
-          {/* Stylized Map Grid matching Perch Geopush Screen */}
-          <div className="relative h-56 rounded-2xl bg-[#E7EFEA] border border-[#D4DFD8] overflow-hidden flex items-center justify-center">
-            <div
-              className="absolute inset-0 opacity-40"
-              style={{
-                backgroundImage:
-                  'linear-gradient(to right, #C6D6CC 1px, transparent 1px), linear-gradient(to bottom, #C6D6CC 1px, transparent 1px)',
-                backgroundSize: '32px 32px',
-              }}
-            />
-            <div className="w-36 h-36 rounded-full bg-[#143628]/15 border border-[#143628]/30 flex items-center justify-center relative animate-pulse">
-              <div className="flex flex-col items-center">
-                <div className="w-10 h-10 rounded-full bg-[#143628] text-white flex items-center justify-center shadow-lg">
-                  <MapPin className="w-5 h-5" />
-                </div>
-                <span className="mt-1.5 px-2.5 py-0.5 rounded-full bg-white text-[#111C16] text-xs font-bold shadow">
-                  {name} · {radiusMeters}m
-                </span>
-              </div>
-            </div>
-          </div>
+          {/* Live Interactive Map Picker */}
+          <ShopMapPicker
+            latitude={latitude}
+            longitude={longitude}
+            radiusMeters={radiusMeters}
+            shopName={name}
+            onLocationChange={syncCoords}
+            onAddressFound={(foundAddr) => setAddress(foundAddr.slice(0, 300))}
+          />
 
           {/* Nearby Message Toggle */}
           <div className="p-4 rounded-2xl bg-[#FAFBF9] border border-[#E2EAE4] space-y-3">
@@ -127,6 +175,7 @@ export default function ShopsPage({ merchant }) {
               </label>
               <input
                 type="text"
+                maxLength={150}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-xl border border-[#D4DFD8] bg-[#FAFBF9] text-sm"
@@ -141,7 +190,20 @@ export default function ShopsPage({ merchant }) {
                 min={50}
                 max={2000}
                 value={radiusMeters}
-                onChange={(e) => setRadiusMeters(Number(e.target.value))}
+                onChange={(e) => setRadiusMeters(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl border border-[#D4DFD8] bg-[#FAFBF9] text-sm"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-bold uppercase tracking-wider text-[#5E7066] mb-1">
+                Shop Address
+              </label>
+              <input
+                type="text"
+                maxLength={300}
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="Shop address or landmark..."
                 className="w-full px-3.5 py-2 rounded-xl border border-[#D4DFD8] bg-[#FAFBF9] text-sm"
               />
             </div>
@@ -151,9 +213,9 @@ export default function ShopsPage({ merchant }) {
               </label>
               <input
                 type="number"
-                step="0.0001"
-                value={latitude}
-                onChange={(e) => setLatitude(Number(e.target.value))}
+                step="any"
+                value={latInput}
+                onChange={(e) => handleLatChange(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-xl border border-[#D4DFD8] bg-[#FAFBF9] text-sm"
               />
             </div>
@@ -163,27 +225,45 @@ export default function ShopsPage({ merchant }) {
               </label>
               <input
                 type="number"
-                step="0.0001"
-                value={longitude}
-                onChange={(e) => setLongitude(Number(e.target.value))}
+                step="any"
+                value={lngInput}
+                onChange={(e) => handleLngChange(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-xl border border-[#D4DFD8] bg-[#FAFBF9] text-sm"
               />
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-6 py-2.5 rounded-xl bg-[#143628] hover:bg-[#1B4735] text-white text-sm font-bold cursor-pointer"
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {errorMsg}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-6 py-2.5 rounded-xl bg-[#143628] hover:bg-[#1B4735] text-white text-sm font-bold cursor-pointer disabled:opacity-60"
+              >
+                {saving ? 'Saving...' : 'Save Geopush'}
+              </button>
+              {saved && (
+                <span className="inline-flex items-center gap-1 text-sm font-bold text-[#143628]">
+                  <Check className="w-4 h-4" /> Saved
+                </span>
+              )}
+            </div>
+
+            <a
+              href={googleMapsUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-bold text-[#143628] hover:underline"
             >
-              {saving ? 'Saving...' : 'Save Geopush'}
-            </button>
-            {saved && (
-              <span className="inline-flex items-center gap-1 text-sm font-bold text-[#143628]">
-                <Check className="w-4 h-4" /> Saved
-              </span>
-            )}
+              Open in Google Maps <ExternalLink className="w-3.5 h-3.5" />
+            </a>
           </div>
         </form>
 

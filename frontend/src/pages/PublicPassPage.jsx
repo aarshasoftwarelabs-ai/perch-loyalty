@@ -7,6 +7,7 @@ import {
   Code2,
   Gift,
   MapPin,
+  Navigation,
   RefreshCw,
   Smartphone,
   Stamp,
@@ -14,6 +15,22 @@ import {
 } from 'lucide-react';
 import { apiRequest, getToken } from '../api';
 import LoyaltyCardPreview from '../components/LoyaltyCardPreview';
+
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function formatDistance(meters) {
+  if (meters < 1000) return `${meters} m`;
+  return `${(meters / 1000).toFixed(1)} km`;
+}
 
 export default function PublicPassPage() {
   const { passToken } = useParams();
@@ -24,6 +41,8 @@ export default function PublicPassPage() {
   const [loggedMerchant, setLoggedMerchant] = useState(null);
   const [staffBusy, setStaffBusy] = useState(false);
   const [staffStatus, setStaffStatus] = useState(null);
+  const [checkingGps, setCheckingGps] = useState(false);
+  const [gpsStatus, setGpsStatus] = useState(null);
 
   async function fetchPass() {
     try {
@@ -242,14 +261,100 @@ export default function PublicPassPage() {
           </button>
         </div>
 
-        {/* Nearby Geopush Simulation */}
-        {shop?.nearby_enabled && (
-          <button
-            onClick={() => setNearbyToast(true)}
-            className="w-full py-2.5 px-4 rounded-xl bg-[#FEF3C7] text-[#92400E] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer hover:bg-[#FDE68A]"
-          >
-            <MapPin className="w-3.5 h-3.5" /> Simulate Walking Near {shop.name}
-          </button>
+        {/* Shop Location, Live GPS Nearby & Directions */}
+        {shop && (
+          <div className="bg-white rounded-2xl border border-[#DCE5DF] p-3.5 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#111C16]">
+                  <MapPin className="w-3.5 h-3.5 text-[#143628] shrink-0" />
+                  <span className="truncate">{shop.name}</span>
+                </div>
+                {shop.address && (
+                  <p className="text-[11px] text-[#5E7066] mt-0.5 line-clamp-2">{shop.address}</p>
+                )}
+              </div>
+              <a
+                href={`https://www.google.com/maps/dir/?api=1&destination=${shop.latitude},${shop.longitude}`}
+                target="_blank"
+                rel="noreferrer"
+                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#EEF3EF] hover:bg-[#E0EAE3] text-[#143628] text-[11px] font-bold"
+              >
+                <Navigation className="w-3 h-3" /> Directions
+              </a>
+            </div>
+
+            {gpsStatus && (
+              <div
+                className={`text-xs font-semibold px-3 py-2 rounded-xl ${
+                  gpsStatus.inside
+                    ? 'bg-[#E7F0EA] text-[#143628]'
+                    : 'bg-[#F6F8F6] text-[#4B6155]'
+                }`}
+              >
+                {gpsStatus.text}
+              </div>
+            )}
+
+            {shop.nearby_enabled && (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  disabled={checkingGps}
+                  onClick={() => {
+                    if (!navigator.geolocation) {
+                      setGpsStatus({
+                        inside: false,
+                        text: 'GPS not supported on this device.',
+                      });
+                      return;
+                    }
+                    setCheckingGps(true);
+                    navigator.geolocation.getCurrentPosition(
+                      (pos) => {
+                        const dist = haversineMeters(
+                          pos.coords.latitude,
+                          pos.coords.longitude,
+                          shop.latitude,
+                          shop.longitude
+                        );
+                        const inside = dist <= shop.radius_meters;
+                        if (inside) {
+                          setNearbyToast(true);
+                        }
+                        setGpsStatus({
+                          inside,
+                          text: inside
+                            ? `You are ${formatDistance(dist)} away — inside ${shop.name}'s ${shop.radius_meters}m nearby zone!`
+                            : `You are ${formatDistance(dist)} away (nearby alert triggers within ${shop.radius_meters}m).`,
+                        });
+                        setCheckingGps(false);
+                      },
+                      () => {
+                        setGpsStatus({
+                          inside: false,
+                          text: 'Location access denied. Allow GPS in your browser to check nearby distance.',
+                        });
+                        setCheckingGps(false);
+                      },
+                      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+                    );
+                  }}
+                  className="flex-1 py-2 px-3 rounded-xl bg-[#FEF3C7] text-[#92400E] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#FDE68A] disabled:opacity-60"
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  {checkingGps ? 'Checking GPS...' : 'Check Nearby (GPS)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNearbyToast(true)}
+                  className="py-2 px-3 rounded-xl bg-[#F6F8F6] hover:bg-[#EAEFEA] text-[#4B6155] text-xs font-bold cursor-pointer"
+                >
+                  Preview
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         {/* Latest Offers from Merchant */}
