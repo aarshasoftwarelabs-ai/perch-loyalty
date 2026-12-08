@@ -1,6 +1,7 @@
 import React from 'react';
 import { Coffee } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
+import { getPublicUrl } from '../api';
 import { MerchantAvatar } from './BrandLogo';
 
 export default function LoyaltyCardPreview({
@@ -188,7 +189,15 @@ export default function LoyaltyCardPreview({
       {!compact && (
         <div className="bg-black/15 px-4 py-3 flex flex-col items-center justify-center">
           <div className="bg-white p-2 rounded-xl shadow-sm">
-            <QRCodeSVG value={passToken} size={86} level="M" />
+            <QRCodeSVG
+              value={
+                !passToken || passToken === 'demo-pass-preview'
+                  ? passToken
+                  : getPublicUrl(`/pass/${passToken}`)
+              }
+              size={104}
+              level="M"
+            />
           </div>
           <div className="text-[10px] text-white/65 mt-1.5 font-mono tracking-wider">
             {passToken.slice(0, 12).toUpperCase()}

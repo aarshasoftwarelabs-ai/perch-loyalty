@@ -1,7 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { Bell, Code2, MapPin, RefreshCw, Smartphone, X } from 'lucide-react';
-import { apiRequest } from '../api';
+import {
+  AlertCircle,
+  Bell,
+  CheckCircle2,
+  Code2,
+  Gift,
+  MapPin,
+  RefreshCw,
+  Smartphone,
+  Stamp,
+  X,
+} from 'lucide-react';
+import { apiRequest, getToken } from '../api';
 import LoyaltyCardPreview from '../components/LoyaltyCardPreview';
 
 export default function PublicPassPage() {
@@ -10,6 +21,9 @@ export default function PublicPassPage() {
   const [error, setError] = useState('');
   const [stubModal, setStubModal] = useState(null); // { title, payload }
   const [nearbyToast, setNearbyToast] = useState(false);
+  const [loggedMerchant, setLoggedMerchant] = useState(null);
+  const [staffBusy, setStaffBusy] = useState(false);
+  const [staffStatus, setStaffStatus] = useState(null);
 
   async function fetchPass() {
     try {
@@ -19,6 +33,14 @@ export default function PublicPassPage() {
       setError(err.message);
     }
   }
+
+  useEffect(() => {
+    if (getToken()) {
+      apiRequest('/api/auth/me')
+        .then(setLoggedMerchant)
+        .catch(() => setLoggedMerchant(null));
+    }
+  }, []);
 
   useEffect(() => {
     fetchPass();
@@ -43,10 +65,104 @@ export default function PublicPassPage() {
   }
 
   const { customer, card, merchant, shop, messages, wallet_stubs } = data;
+  const isOwnerStaff = loggedMerchant && loggedMerchant.slug === merchant.slug;
+  const canRedeem =
+    (card.card_type === 'stamps' && customer.stamps_count >= card.stamps_required) ||
+    (card.card_type === 'points' && customer.points_balance >= card.points_required);
+
+  async function handleStaffStamp() {
+    setStaffBusy(true);
+    setStaffStatus(null);
+    try {
+      const res = await apiRequest('/api/scan/stamp', {
+        method: 'POST',
+        body: JSON.stringify({ pass_token: customer.pass_token }),
+      });
+      await fetchPass();
+      const label =
+        res.card.card_type === 'stamps'
+          ? `Stamp added: ${res.customer.stamps_count}/${res.card.stamps_required}`
+          : res.card.card_type === 'points'
+            ? `Points added: ${res.customer.points_balance} pts`
+            : `Visit logged · ${res.customer.tier_level}`;
+      setStaffStatus({ type: 'success', text: label });
+    } catch (err) {
+      setStaffStatus({
+        type: err.status === 409 ? 'warning' : 'error',
+        text: err.message,
+      });
+    } finally {
+      setStaffBusy(false);
+    }
+  }
+
+  async function handleStaffRedeem() {
+    setStaffBusy(true);
+    setStaffStatus(null);
+    try {
+      const res = await apiRequest('/api/scan/redeem', {
+        method: 'POST',
+        body: JSON.stringify({ pass_token: customer.pass_token }),
+      });
+      await fetchPass();
+      setStaffStatus({ type: 'success', text: res.message });
+    } catch (err) {
+      setStaffStatus({ type: 'error', text: err.message });
+    } finally {
+      setStaffBusy(false);
+    }
+  }
 
   return (
     <div className="min-h-screen bg-[#EEF3EF] py-6 px-4">
       <div className="max-w-sm mx-auto space-y-4">
+        {/* Merchant Staff Quick-Stamp Bar (only visible when shop owner/staff is logged in) */}
+        {isOwnerStaff && (
+          <div className="bg-white rounded-2xl border border-[#C6DBD0] p-3.5 shadow-sm space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-[#143628]">
+                Staff Quick Action · {merchant.business_name}
+              </span>
+            </div>
+            {staffStatus && (
+              <div
+                className={`p-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+                  staffStatus.type === 'success'
+                    ? 'bg-[#E7F0EA] text-[#143628]'
+                    : 'bg-red-50 text-red-700'
+                }`}
+              >
+                {staffStatus.type === 'success' ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                )}
+                {staffStatus.text}
+              </div>
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={staffBusy}
+                onClick={handleStaffStamp}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-[#143628] hover:bg-[#1B4735] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                <Stamp className="w-3.5 h-3.5" />
+                {card.card_type === 'points' ? `+${card.points_per_visit} Points` : '+1 Stamp'}
+              </button>
+              {canRedeem && (
+                <button
+                  type="button"
+                  disabled={staffBusy}
+                  onClick={handleStaffRedeem}
+                  className="py-2.5 px-3 rounded-xl bg-[#F7B955] hover:bg-[#eab04c] text-[#111C16] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <Gift className="w-3.5 h-3.5" /> Redeem
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {/* Simulated Geopush Banner */}
         {nearbyToast && shop?.nearby_enabled && (
           <div className="bg-white rounded-2xl p-3.5 shadow-lg border border-[#D4DFD8] flex items-start justify-between gap-2 animate-bounce">
