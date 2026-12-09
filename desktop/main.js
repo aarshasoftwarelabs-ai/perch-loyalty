@@ -8,6 +8,7 @@ function createMainWindow() {
     minWidth: 960,
     minHeight: 680,
     title: 'BitePass',
+    icon: path.join(__dirname, 'icon.png'),
     backgroundColor: '#F6F8F6',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

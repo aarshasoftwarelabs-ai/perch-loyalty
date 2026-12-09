@@ -21,6 +21,8 @@ class MerchantOut(BaseModel):
     slug: str
     logo_url: Optional[str] = None
     is_super_admin: bool = False
+    role: str = "owner"
+    staff_name: Optional[str] = None
     plan_name: str = "trial"
     subscription_status: str = "active"
     trial_ends_at: Optional[datetime] = None
@@ -32,11 +34,34 @@ class MerchantOut(BaseModel):
         from_attributes = True
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+class StaffCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    email: EmailStr
+    password: str = Field(min_length=6, max_length=128)
+
+
+class StaffOut(BaseModel):
+    id: int
+    name: str
+    email: str
+    is_active: bool
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class AdminMerchantUpdate(BaseModel):
     plan_name: Optional[str] = Field(default=None, pattern="^(trial|starter|pro)$")
     subscription_status: Optional[str] = Field(default=None, pattern="^(active|suspended)$")
     extend_days: Optional[int] = Field(default=None, ge=1, le=3650)
     notes: Optional[str] = Field(default=None, max_length=255)
+    new_password: Optional[str] = Field(default=None, min_length=6, max_length=128)
 
 
 class TokenOut(BaseModel):

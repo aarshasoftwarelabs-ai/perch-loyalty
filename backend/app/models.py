@@ -142,3 +142,15 @@ class CheckIn(Base):
     status = Column(String(20), default="pending", nullable=False, index=True)  # pending | completed | dismissed
     created_at = Column(DateTime, default=utcnow, index=True)
     resolved_at = Column(DateTime, nullable=True)
+
+
+class StaffMember(Base):
+    __tablename__ = "staff_members"
+
+    id = Column(Integer, primary_key=True, index=True)
+    merchant_id = Column(Integer, ForeignKey("merchants.id"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    email = Column(String(255), unique=True, index=True, nullable=False)
+    password_hash = Column(String(255), nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=utcnow)

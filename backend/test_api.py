@@ -155,6 +155,65 @@ def run_tests():
         r = c.get("/api/checkins", headers=headers)
         assert r.status_code == 200 and len(r.json()["checkins"]) == 0, r.text
 
+        # 12. Cashier / Staff Role: create staff -> login -> blocked on owner routes -> allowed on stamp
+        r = c.post(
+            "/api/staff",
+            headers=headers,
+            json={"name": "Counter Rahul", "email": "rahul@chaihouse.com", "password": "staffpass123"},
+        )
+        assert r.status_code == 200, r.text
+        staff_id = r.json()["id"]
+
+        r = c.post("/api/auth/login", json={"email": "rahul@chaihouse.com", "password": "staffpass123"})
+        assert r.status_code == 200, r.text
+        assert r.json()["merchant"]["role"] == "staff"
+        assert r.json()["merchant"]["staff_name"] == "Counter Rahul"
+        staff_headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+        r = c.put(
+            "/api/cards/current",
+            headers=staff_headers,
+            json={"card_type": "stamps", "card_color": "#0F4C5C", "reward_title": "Test", "stamps_required": 5},
+        )
+        assert r.status_code == 403, f"Expected 403 for staff on cards edit, got {r.status_code}: {r.text}"
+
+        r = c.get("/api/reports", headers=staff_headers)
+        assert r.status_code == 403, f"Expected 403 for staff on reports, got {r.status_code}: {r.text}"
+
+        r = c.post(
+            f"/api/public/join/{join_code}",
+            json={"name": "Staff Scan Customer", "phone": "9898099999", "marketing_opt_in": True},
+        )
+        assert r.status_code == 200, r.text
+        staff_scan_token = r.json()["pass_token"]
+
+        r = c.post("/api/scan/stamp", headers=staff_headers, json={"pass_token": staff_scan_token})
+        assert r.status_code == 200 and r.json()["customer"]["stamps_count"] == 1, r.text
+
+        # 13. Staff change password + Owner delete staff + Super Admin reset owner password
+        r = c.post(
+            "/api/auth/change-password",
+            headers=staff_headers,
+            json={"current_password": "staffpass123", "new_password": "staffpass999"},
+        )
+        assert r.status_code == 200, r.text
+
+        r = c.post("/api/auth/login", json={"email": "rahul@chaihouse.com", "password": "staffpass999"})
+        assert r.status_code == 200, r.text
+
+        r = c.delete(f"/api/staff/{staff_id}", headers=headers)
+        assert r.status_code == 200, r.text
+
+        r = c.put(
+            f"/api/admin/merchants/{chai_row['id']}",
+            headers=admin_headers,
+            json={"new_password": "resetpass123"},
+        )
+        assert r.status_code == 200, r.text
+
+        r = c.post("/api/auth/login", json={"email": new_email, "password": "resetpass123"})
+        assert r.status_code == 200 and r.json()["merchant"]["role"] == "owner", r.text
+
         print("ALL API INTEGRATION TESTS PASSED!")
 
 

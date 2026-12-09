@@ -49,16 +49,25 @@ def verify_password(password: str, password_hash: str) -> bool:
     return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
 
 
-def create_access_token(merchant_id: int) -> str:
+def create_access_token(
+    merchant_id: int,
+    role: str = "owner",
+    staff_id: Optional[int] = None,
+    staff_name: Optional[str] = None,
+) -> str:
     expire = datetime.now(timezone.utc) + timedelta(days=ACCESS_TOKEN_EXPIRE_DAYS)
-    payload = {"sub": str(merchant_id), "exp": expire}
+    payload = {"sub": str(merchant_id), "role": role, "exp": expire}
+    if staff_id is not None:
+        payload["staff_id"] = staff_id
+    if staff_name:
+        payload["staff_name"] = staff_name
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 
 
-def get_current_merchant(
+def get_current_auth(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
-) -> Merchant:
+) -> Tuple[Merchant, str, Optional[str]]:
     if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -67,6 +76,8 @@ def get_current_merchant(
     try:
         payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
         merchant_id = int(payload.get("sub", 0))
+        role = payload.get("role", "owner")
+        staff_name = payload.get("staff_name")
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -79,7 +90,13 @@ def get_current_merchant(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Merchant not found",
         )
-    return merchant
+    return merchant, role, staff_name
+
+
+def get_current_merchant(
+    auth_info: Tuple[Merchant, str, Optional[str]] = Depends(get_current_auth),
+) -> Merchant:
+    return auth_info[0]
 
 
 def get_active_merchant(merchant: Merchant = Depends(get_current_merchant)) -> Merchant:
@@ -92,8 +109,29 @@ def get_active_merchant(merchant: Merchant = Depends(get_current_merchant)) -> M
     return merchant
 
 
-def get_super_admin(merchant: Merchant = Depends(get_current_merchant)) -> Merchant:
-    if not merchant.is_super_admin:
+def get_owner_merchant(
+    auth_info: Tuple[Merchant, str, Optional[str]] = Depends(get_current_auth),
+) -> Merchant:
+    merchant, role, _ = auth_info
+    if role != "owner":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Owner access required",
+        )
+    is_active, _ = compute_subscription_state(merchant)
+    if not is_active:
+        raise HTTPException(
+            status_code=402,
+            detail="Your BitePass trial or subscription has expired. Contact BitePass support to renew.",
+        )
+    return merchant
+
+
+def get_super_admin(
+    auth_info: Tuple[Merchant, str, Optional[str]] = Depends(get_current_auth),
+) -> Merchant:
+    merchant, role, _ = auth_info
+    if role != "owner" or not merchant.is_super_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Super Admin access required",

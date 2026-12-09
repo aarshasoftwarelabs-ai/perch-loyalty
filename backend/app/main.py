@@ -5,7 +5,7 @@ import json
 import os
 import re
 import uuid
-from typing import Optional
+from typing import Optional, Tuple
 
 import qrcode
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, status
@@ -19,17 +19,20 @@ from .auth import (
     compute_subscription_state,
     create_access_token,
     get_active_merchant,
+    get_current_auth,
     get_current_merchant,
+    get_owner_merchant,
     get_super_admin,
     hash_password,
     verify_password,
 )
 from .database import Base, IS_SQLITE, SessionLocal, UPLOAD_DIR, engine, get_db, run_safe_migrations
-from .models import CheckIn, Customer, LoyaltyCard, Merchant, Message, Shop, Transaction
+from .models import CheckIn, Customer, LoyaltyCard, Merchant, Message, Shop, StaffMember, Transaction
 from .schemas import (
     AdminMerchantUpdate,
     CardOut,
     CardUpdate,
+    ChangePasswordRequest,
     CustomerOut,
     MerchantLogin,
     MerchantOut,
@@ -41,6 +44,8 @@ from .schemas import (
     ScanActionRequest,
     ShopOut,
     ShopUpdate,
+    StaffCreate,
+    StaffOut,
     TokenOut,
 )
 from .seed import create_default_merchant_assets, seed_demo_merchant, seed_super_admin
@@ -84,11 +89,17 @@ def on_startup():
         db.close()
 
 
-def serialize_merchant(merchant: Merchant) -> MerchantOut:
+def serialize_merchant(
+    merchant: Merchant,
+    role: str = "owner",
+    staff_name: Optional[str] = None,
+) -> MerchantOut:
     is_active, days_left = compute_subscription_state(merchant)
     out = MerchantOut.model_validate(merchant)
     out.subscription_active = is_active
     out.days_remaining = days_left
+    out.role = role
+    out.staff_name = staff_name
     return out
 
 
@@ -167,7 +178,11 @@ def ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
 
 @app.post("/api/auth/register", response_model=TokenOut)
 def register(payload: MerchantRegister, db: Session = Depends(get_db)):
-    if db.query(Merchant).filter(Merchant.email == payload.email.lower()).first():
+    email = payload.email.lower()
+    if (
+        db.query(Merchant).filter(Merchant.email == email).first()
+        or db.query(StaffMember).filter(StaffMember.email == email).first()
+    ):
         raise HTTPException(status_code=400, detail="Email is already registered")
 
     base_slug = slugify(payload.business_name)
@@ -205,26 +220,141 @@ def register(payload: MerchantRegister, db: Session = Depends(get_db)):
 
 @app.post("/api/auth/login", response_model=TokenOut)
 def login(payload: MerchantLogin, db: Session = Depends(get_db)):
-    merchant = db.query(Merchant).filter(Merchant.email == payload.email.lower()).first()
-    if not merchant or not verify_password(payload.password, merchant.password_hash):
-        raise HTTPException(status_code=401, detail="Invalid email or password")
+    email = payload.email.lower()
+    merchant = db.query(Merchant).filter(Merchant.email == email).first()
+    if merchant and verify_password(payload.password, merchant.password_hash):
+        token = create_access_token(merchant.id)
+        return TokenOut(access_token=token, merchant=serialize_merchant(merchant))
 
-    token = create_access_token(merchant.id)
-    return TokenOut(access_token=token, merchant=serialize_merchant(merchant))
+    staff = db.query(StaffMember).filter(StaffMember.email == email).first()
+    if staff and verify_password(payload.password, staff.password_hash):
+        if not staff.is_active:
+            raise HTTPException(status_code=403, detail="Staff account is disabled")
+        owner = db.query(Merchant).filter(Merchant.id == staff.merchant_id).first()
+        if not owner:
+            raise HTTPException(status_code=401, detail="Invalid email or password")
+        token = create_access_token(
+            owner.id,
+            role="staff",
+            staff_id=staff.id,
+            staff_name=staff.name,
+        )
+        return TokenOut(
+            access_token=token,
+            merchant=serialize_merchant(owner, role="staff", staff_name=staff.name),
+        )
+
+    raise HTTPException(status_code=401, detail="Invalid email or password")
 
 
 @app.get("/api/auth/me", response_model=MerchantOut)
-def get_me(merchant: Merchant = Depends(get_current_merchant)):
-    return serialize_merchant(merchant)
+def get_me(auth_info: Tuple[Merchant, str, Optional[str]] = Depends(get_current_auth)):
+    merchant, role, staff_name = auth_info
+    return serialize_merchant(merchant, role=role, staff_name=staff_name)
+
+
+@app.post("/api/auth/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    auth_info: Tuple[Merchant, str, Optional[str]] = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    merchant, role, staff_name = auth_info
+    if role == "staff":
+        staff_rows = (
+            db.query(StaffMember)
+            .filter(
+                StaffMember.merchant_id == merchant.id,
+                StaffMember.name == staff_name,
+                StaffMember.is_active.is_(True),
+            )
+            .all()
+        )
+        target_staff = next(
+            (s for s in staff_rows if verify_password(payload.current_password, s.password_hash)),
+            None,
+        )
+        if not target_staff:
+            raise HTTPException(status_code=400, detail="Current password is incorrect")
+        target_staff.password_hash = hash_password(payload.new_password)
+        db.commit()
+        return {"ok": True, "message": "Password updated"}
+
+    if not verify_password(payload.current_password, merchant.password_hash):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    merchant.password_hash = hash_password(payload.new_password)
+    db.commit()
+    return {"ok": True, "message": "Password updated"}
+
+
+# ─── Staff / Cashier Logins (Owner Only) ─────────────────────────────────────────
+
+@app.get("/api/staff", response_model=list[StaffOut])
+def list_staff(
+    merchant: Merchant = Depends(get_owner_merchant),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(StaffMember)
+        .filter(StaffMember.merchant_id == merchant.id)
+        .order_by(StaffMember.created_at.desc())
+        .all()
+    )
+    return [StaffOut.model_validate(s) for s in rows]
+
+
+@app.post("/api/staff", response_model=StaffOut)
+def create_staff(
+    payload: StaffCreate,
+    merchant: Merchant = Depends(get_owner_merchant),
+    db: Session = Depends(get_db),
+):
+    email = payload.email.lower()
+    if (
+        db.query(Merchant).filter(Merchant.email == email).first()
+        or db.query(StaffMember).filter(StaffMember.email == email).first()
+    ):
+        raise HTTPException(status_code=400, detail="Email is already in use")
+
+    staff = StaffMember(
+        merchant_id=merchant.id,
+        name=payload.name.strip(),
+        email=email,
+        password_hash=hash_password(payload.password),
+        is_active=True,
+    )
+    db.add(staff)
+    db.commit()
+    db.refresh(staff)
+    return StaffOut.model_validate(staff)
+
+
+@app.delete("/api/staff/{staff_id}")
+def delete_staff(
+    staff_id: int,
+    merchant: Merchant = Depends(get_owner_merchant),
+    db: Session = Depends(get_db),
+):
+    staff = (
+        db.query(StaffMember)
+        .filter(StaffMember.id == staff_id, StaffMember.merchant_id == merchant.id)
+        .first()
+    )
+    if not staff:
+        raise HTTPException(status_code=404, detail="Staff member not found")
+    db.delete(staff)
+    db.commit()
+    return {"ok": True}
 
 
 # ─── Dashboard Home ─────────────────────────────────────────────────────────────
 
 @app.get("/api/dashboard/home")
 def dashboard_home(
-    merchant: Merchant = Depends(get_current_merchant),
+    auth_info: Tuple[Merchant, str, Optional[str]] = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
+    merchant, role, staff_name = auth_info
     card = db.query(LoyaltyCard).filter(LoyaltyCard.merchant_id == merchant.id).first()
     total_customers = db.query(Customer).filter(Customer.merchant_id == merchant.id).count()
     total_stamps = (
@@ -246,7 +376,7 @@ def dashboard_home(
         .all()
     )
     return {
-        "merchant": serialize_merchant(merchant),
+        "merchant": serialize_merchant(merchant, role=role, staff_name=staff_name),
         "card": CardOut.model_validate(card) if card else None,
         "stats": {
             "total_customers": total_customers,
@@ -283,7 +413,7 @@ def get_current_card(
 @app.put("/api/cards/current", response_model=CardOut)
 def update_current_card(
     payload: CardUpdate,
-    merchant: Merchant = Depends(get_active_merchant),
+    merchant: Merchant = Depends(get_owner_merchant),
     db: Session = Depends(get_db),
 ):
     card = db.query(LoyaltyCard).filter(LoyaltyCard.merchant_id == merchant.id).first()
@@ -310,7 +440,7 @@ def update_current_card(
 @app.post("/api/upload-logo")
 async def upload_logo(
     file: UploadFile = File(...),
-    merchant: Merchant = Depends(get_active_merchant),
+    merchant: Merchant = Depends(get_owner_merchant),
     db: Session = Depends(get_db),
 ):
     ext = (file.filename or "logo.png").split(".")[-1].lower()
@@ -783,7 +913,7 @@ def list_messages(
 @app.post("/api/messages", response_model=MessageOut)
 def send_message(
     payload: MessageCreate,
-    merchant: Merchant = Depends(get_active_merchant),
+    merchant: Merchant = Depends(get_owner_merchant),
     db: Session = Depends(get_db),
 ):
     recipients = (
@@ -832,7 +962,7 @@ def get_current_shop(
 @app.put("/api/shops/current", response_model=ShopOut)
 def update_current_shop(
     payload: ShopUpdate,
-    merchant: Merchant = Depends(get_active_merchant),
+    merchant: Merchant = Depends(get_owner_merchant),
     db: Session = Depends(get_db),
 ):
     shop = db.query(Shop).filter(Shop.merchant_id == merchant.id).first()
@@ -857,7 +987,7 @@ def update_current_shop(
 
 @app.get("/api/reports")
 def get_reports(
-    merchant: Merchant = Depends(get_current_merchant),
+    merchant: Merchant = Depends(get_owner_merchant),
     db: Session = Depends(get_db),
 ):
     now = datetime.now(timezone.utc)
@@ -1054,6 +1184,8 @@ def admin_update_merchant(
         base = current_end if (current_end and current_end > now) else now
         target.trial_ends_at = base + timedelta(days=payload.extend_days)
         target.subscription_status = "active"
+    if payload.new_password:
+        target.password_hash = hash_password(payload.new_password)
 
     db.commit()
     db.refresh(target)

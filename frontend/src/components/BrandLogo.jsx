@@ -2,19 +2,24 @@ import React from 'react';
 import { Coffee } from 'lucide-react';
 import { resolveAssetUrl } from '../api';
 
-export function PerchBirdMark({ className = 'w-6 h-6 text-[#143628]' }) {
+export function BitePassLogo({ className = 'w-6 h-6' }) {
   return (
-    <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-      <path
-        d="M23.5 11.5C23.5 8.46 21.04 6 18 6C15.5 6 13.4 7.67 12.73 9.96C9.5 10.6 7 13.45 7 16.9C7 20.82 10.18 24 14.1 24H20.5C22.99 24 25 21.99 25 19.5C25 18.08 24.34 16.82 23.31 16C23.43 14.55 23.5 12.8 23.5 11.5Z"
-        fill="currentColor"
-      />
-      <path d="M23.5 10.5L28 9.2L24.5 13" fill="currentColor" />
-      <circle cx="19.5" cy="10.2" r="1.2" fill="#FFFFFF" />
-      <path d="M5 25.5H26" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+    <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+      <g transform="rotate(-10 18 18)">
+        <path
+          d="M5 11.5C5 10.12 6.12 9 7.5 9H28.5C29.88 9 31 10.12 31 11.5V14.2C29.15 14.48 27.8 16.07 27.8 18C27.8 19.93 29.15 21.52 31 21.8V24.5C31 25.88 29.88 27 28.5 27H7.5C6.12 27 5 25.88 5 24.5V21.8C6.85 21.52 8.2 19.93 8.2 18C8.2 16.07 6.85 14.48 5 14.2V11.5Z"
+          fill="#143628"
+        />
+        <path
+          d="M18 12.2L19.72 15.7L23.58 16.26L20.79 18.98L21.45 22.82L18 21.01L14.55 22.82L15.21 18.98L12.42 16.26L16.28 15.7L18 12.2Z"
+          fill="#F7B955"
+        />
+      </g>
     </svg>
   );
 }
+
+export const PerchBirdMark = BitePassLogo;
 
 export function MerchantAvatar({ logoUrl, businessName, size = 'md' }) {
   const sizes = {

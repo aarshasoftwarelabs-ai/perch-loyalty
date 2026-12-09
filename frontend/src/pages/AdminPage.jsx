@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Lock, Search, ShieldCheck, Store, Users } from 'lucide-react';
+import { CheckCircle2, KeyRound, Lock, Search, ShieldCheck, Store, Users, X } from 'lucide-react';
 import { apiRequest } from '../api';
 
 export default function AdminPage({ merchant }) {
@@ -8,6 +8,8 @@ export default function AdminPage({ merchant }) {
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
+  const [resetTarget, setResetTarget] = useState(null);
+  const [resetPassword, setResetPassword] = useState('');
 
   async function loadMerchants() {
     setError('');
@@ -248,6 +250,18 @@ export default function AdminPage({ merchant }) {
                           >
                             {m.subscription_status === 'suspended' ? 'Unlock' : 'Lock'}
                           </button>
+                          <button
+                            type="button"
+                            disabled={busyId === m.id}
+                            onClick={() => {
+                              setResetTarget(m);
+                              setResetPassword('');
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F1F5F2] hover:bg-[#DCE7DF] text-[#111C16] text-xs font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            <KeyRound className="w-3 h-3" />
+                            Reset Password
+                          </button>
                         </div>
                       )}
                     </td>
@@ -258,6 +272,69 @@ export default function AdminPage({ merchant }) {
           </table>
         </div>
       </div>
+
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-3xl border border-[#E2EAE4] shadow-xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#143628]" />
+                <h2 className="text-base font-extrabold text-[#111C16]">Reset Café Password</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResetTarget(null)}
+                className="p-1 rounded-lg text-[#6B8074] hover:bg-[#F1F5F2] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-[#5E7066]">
+              Set a new temporary password for <strong>{resetTarget.business_name}</strong> ({resetTarget.email}).
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const target = resetTarget;
+                const pwd = resetPassword;
+                setResetTarget(null);
+                setResetPassword('');
+                await updateMerchant(
+                  target.id,
+                  { new_password: pwd },
+                  `${target.business_name}: password reset`
+                );
+              }}
+              className="space-y-3"
+            >
+              <input
+                type="password"
+                required
+                minLength={6}
+                placeholder="New password (min 6 characters)"
+                value={resetPassword}
+                onChange={(e) => setResetPassword(e.target.value)}
+                className="w-full rounded-xl border border-[#DCE6DF] bg-[#F7FAF7] px-3.5 py-2.5 text-sm focus:bg-white focus:border-[#143628] focus:outline-none"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setResetTarget(null)}
+                  className="px-4 py-2 rounded-xl bg-[#F1F5F2] hover:bg-[#E2EAE4] text-xs font-bold text-[#111C16] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-xl bg-[#143628] hover:bg-[#1B4735] text-white text-xs font-bold cursor-pointer"
+                >
+                  Save Password
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

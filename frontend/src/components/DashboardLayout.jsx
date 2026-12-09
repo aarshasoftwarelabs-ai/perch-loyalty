@@ -1,19 +1,21 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
   BellRing,
   CreditCard,
   Home,
+  KeyRound,
   Lock,
   LogOut,
   MapPin,
   MessageSquare,
   ShieldCheck,
   Users,
+  X,
 } from 'lucide-react';
-import { clearToken } from '../api';
-import { PerchBirdMark } from './BrandLogo';
+import { apiRequest, clearToken, getSupportWhatsAppUrl } from '../api';
+import { BitePassLogo } from './BrandLogo';
 
 const NAV_ITEMS = [
   { to: '/app/home', label: 'Home', icon: Home },
@@ -25,12 +27,24 @@ const NAV_ITEMS = [
   { to: '/app/reports', label: 'Reports', icon: BarChart3 },
 ];
 
+const STAFF_PATHS = new Set(['/app/home', '/app/scan', '/app/customers']);
+
 export default function DashboardLayout({ merchant, onLogout }) {
   const navigate = useNavigate();
+  const [pwOpen, setPwOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwError, setPwError] = useState('');
+  const [pwSuccess, setPwSuccess] = useState('');
 
-  const navItems = merchant?.is_super_admin
-    ? [...NAV_ITEMS, { to: '/app/admin', label: 'Super Admin', icon: ShieldCheck }]
+  const isStaff = merchant?.role === 'staff';
+  const baseNav = isStaff
+    ? NAV_ITEMS.filter((item) => STAFF_PATHS.has(item.to))
     : NAV_ITEMS;
+  const navItems = !isStaff && merchant?.is_super_admin
+    ? [...baseNav, { to: '/app/admin', label: 'Super Admin', icon: ShieldCheck }]
+    : baseNav;
 
   const isLocked = merchant && !merchant.subscription_active && !merchant.is_super_admin;
 
@@ -40,25 +54,67 @@ export default function DashboardLayout({ merchant, onLogout }) {
     navigate('/login');
   }
 
+  function openPasswordModal() {
+    setPwError('');
+    setPwSuccess('');
+    setCurrentPassword('');
+    setNewPassword('');
+    setPwOpen(true);
+  }
+
+  async function handleChangePassword(e) {
+    e.preventDefault();
+    setPwError('');
+    setPwSuccess('');
+    setPwSaving(true);
+    try {
+      await apiRequest('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      });
+      setPwSuccess('Password updated successfully.');
+      setCurrentPassword('');
+      setNewPassword('');
+    } catch (err) {
+      setPwError(err.message);
+    } finally {
+      setPwSaving(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-[#F4F7F4] flex flex-col md:flex-row">
-      {/* Sidebar matching Perch UI */}
+      {/* Sidebar matching BitePass UI */}
       <aside className="w-full md:w-64 bg-white border-b md:border-b-0 md:border-r border-[#E2EAE4] flex flex-col shrink-0">
         <div className="px-6 py-5 border-b border-[#EEF3EF] flex items-center justify-between md:justify-start gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
-            <PerchBirdMark className="w-6 h-6 text-[#143628] shrink-0" />
+            <BitePassLogo className="w-6 h-6 shrink-0" />
             <span className="font-extrabold text-base text-[#111C16] tracking-tight">BitePass</span>
             <span className="text-[#8CA094]">–</span>
             <span className="text-sm font-semibold text-[#3C5246] truncate">
               {merchant?.business_name || 'Your Shop'}
             </span>
           </div>
-          <button
-            onClick={handleLogout}
-            className="md:hidden text-xs font-semibold text-[#5E7066] hover:text-red-600 flex items-center gap-1"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="md:hidden flex items-center gap-2">
+            <button
+              type="button"
+              onClick={openPasswordModal}
+              title="Change password"
+              className="p-1.5 rounded-lg text-[#5E7066] hover:bg-[#EFF4F0] hover:text-[#143628]"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="text-xs font-semibold text-[#5E7066] hover:text-red-600 flex items-center gap-1"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         <nav className="p-3 flex md:flex-col gap-1 overflow-x-auto flex-1">
@@ -80,20 +136,37 @@ export default function DashboardLayout({ merchant, onLogout }) {
           ))}
         </nav>
 
-        <div className="hidden md:flex p-4 border-t border-[#EEF3EF] items-center justify-between">
+        <div className="hidden md:flex p-4 border-t border-[#EEF3EF] items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="text-xs font-bold text-[#111C16] truncate">
               {merchant?.business_name}
             </div>
-            <div className="text-[11px] text-[#6B8074] truncate">{merchant?.email}</div>
+            {isStaff ? (
+              <div className="mt-0.5 inline-flex items-center px-2 py-0.5 rounded-full bg-[#E7F0EA] text-[#143628] text-[10px] font-bold">
+                Staff: {merchant?.staff_name || 'Cashier'}
+              </div>
+            ) : (
+              <div className="text-[11px] text-[#6B8074] truncate">{merchant?.email}</div>
+            )}
           </div>
-          <button
-            onClick={handleLogout}
-            title="Sign out"
-            className="p-2 rounded-lg text-[#5E7066] hover:bg-red-50 hover:text-red-600 transition cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={openPasswordModal}
+              title="Change password"
+              className="p-2 rounded-lg text-[#5E7066] hover:bg-[#EFF4F0] hover:text-[#143628] transition cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign out"
+              className="p-2 rounded-lg text-[#5E7066] hover:bg-red-50 hover:text-red-600 transition cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -127,9 +200,9 @@ export default function DashboardLayout({ merchant, onLogout }) {
             </div>
             <div className="flex flex-col sm:flex-row gap-2.5 justify-center pt-1">
               <a
-                href={`https://wa.me/?text=${encodeURIComponent(
-                  `Hi BitePass Team, I want to renew subscription for ${merchant.business_name} (${merchant.email}).`
-                )}`}
+                href={getSupportWhatsAppUrl(
+                  `Hi BitePass Team, I want to renew subscription for ${merchant.business_name} (${merchant.email}).`,
+                )}
                 target="_blank"
                 rel="noreferrer"
                 className="px-5 py-2.5 rounded-xl bg-[#143628] hover:bg-[#1B4735] text-white text-sm font-bold"
@@ -162,6 +235,83 @@ export default function DashboardLayout({ merchant, onLogout }) {
           </>
         )}
       </main>
+
+      {pwOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white rounded-3xl border border-[#E2EAE4] shadow-xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-[#143628]" />
+                <h2 className="text-base font-extrabold text-[#111C16]">Change Password</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPwOpen(false)}
+                className="p-1 rounded-lg text-[#6B8074] hover:bg-[#F1F5F2] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleChangePassword} className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-[#3C5246] mb-1">
+                  Current Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full rounded-xl border border-[#DCE6DF] bg-[#F7FAF7] px-3.5 py-2 text-sm focus:bg-white focus:border-[#143628] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-[#3C5246] mb-1">
+                  New Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="At least 6 characters"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full rounded-xl border border-[#DCE6DF] bg-[#F7FAF7] px-3.5 py-2 text-sm focus:bg-white focus:border-[#143628] focus:outline-none"
+                />
+              </div>
+
+              {pwError && (
+                <div className="rounded-xl bg-red-50 text-red-700 text-xs font-semibold px-3 py-2">
+                  {pwError}
+                </div>
+              )}
+              {pwSuccess && (
+                <div className="rounded-xl bg-[#E7F0EA] text-[#143628] text-xs font-semibold px-3 py-2">
+                  {pwSuccess}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPwOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-[#F1F5F2] hover:bg-[#E2EAE4] text-xs font-bold text-[#111C16] cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwSaving}
+                  className="px-4 py-2 rounded-xl bg-[#143628] hover:bg-[#1B4735] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {pwSaving ? 'Saving...' : 'Update Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

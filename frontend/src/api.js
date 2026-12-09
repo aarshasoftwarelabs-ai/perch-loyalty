@@ -2,6 +2,7 @@ const TOKEN_KEY = 'perch_token';
 
 export const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 export const PUBLIC_APP_URL = (import.meta.env.VITE_PUBLIC_APP_URL || '').replace(/\/$/, '');
+export const SUPPORT_WHATSAPP = (import.meta.env.VITE_SUPPORT_WHATSAPP || '').replace(/\D/g, '');
 
 export function getPublicUrl(path) {
   const normalized = path.startsWith('/') ? path : `/${path}`;
@@ -28,6 +29,14 @@ export function formatWhatsAppUrl(phone, text = '') {
   const full = digits.length === 10 ? `91${digits}` : digits;
   const query = text ? `?text=${encodeURIComponent(text)}` : '';
   return `https://wa.me/${full}${query}`;
+}
+
+export function getSupportWhatsAppUrl(text = '') {
+  if (SUPPORT_WHATSAPP) {
+    return formatWhatsAppUrl(SUPPORT_WHATSAPP, text);
+  }
+  const query = text ? `?text=${encodeURIComponent(text)}` : '';
+  return `https://wa.me/${query}`;
 }
 
 export function getToken() {

@@ -17,9 +17,12 @@
     "files": [
       "main.js",
       "preload.js",
+      "icon.png",
+      "icon.ico",
       "renderer/**/*"
     ],
     "win": {
+      "icon": "icon.ico",
       "target": [
         "nsis"
       ]
