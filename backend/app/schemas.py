@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Literal, Optional
 from pydantic import BaseModel, EmailStr, Field, model_validator
 
 
@@ -197,6 +197,87 @@ class ShopOut(BaseModel):
     nearby_enabled: bool
     nearby_message: str
     updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class MenuItemCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    category: str = Field(default="Beverages", min_length=1, max_length=60)
+    price: float = Field(gt=0, le=100000)
+    is_available: bool = True
+
+
+class MenuItemUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    category: Optional[str] = Field(default=None, min_length=1, max_length=60)
+    price: Optional[float] = Field(default=None, gt=0, le=100000)
+    is_available: Optional[bool] = None
+
+
+class MenuItemOut(BaseModel):
+    id: int
+    name: str
+    category: str
+    price: float
+    is_available: bool
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class BillLineIn(BaseModel):
+    menu_item_id: Optional[int] = None
+    name: Optional[str] = Field(default=None, max_length=120)
+    qty: int = Field(default=1, ge=1, le=200)
+    unit_price: Optional[float] = Field(default=None, gt=0, le=100000)
+
+
+class BillCreate(BaseModel):
+    items: List[BillLineIn] = Field(min_length=1, max_length=50)
+    payment_mode: Literal["cash", "upi", "card"] = "cash"
+    discount: float = Field(default=0.0, ge=0, le=100000)
+    table_label: Optional[str] = Field(default=None, max_length=40)
+    customer_lookup: Optional[str] = Field(default=None, max_length=120)
+    customer_name: Optional[str] = Field(default=None, max_length=120)
+    award_loyalty: bool = True
+
+
+class BillOut(BaseModel):
+    id: int
+    bill_number: str
+    customer_id: Optional[int] = None
+    customer_name: Optional[str] = None
+    customer_phone: Optional[str] = None
+    table_label: Optional[str] = None
+    subtotal: float
+    discount: float
+    total_amount: float
+    payment_mode: str
+    items: list = []
+    loyalty_awarded: bool
+    created_by: Optional[str] = None
+    created_at: datetime
+
+
+class ExpenseCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    category: str = Field(default="Other", min_length=1, max_length=60)
+    amount: float = Field(gt=0, le=10000000)
+    note: Optional[str] = Field(default=None, max_length=255)
+    expense_date: Optional[str] = None
+
+
+class ExpenseOut(BaseModel):
+    id: int
+    title: str
+    category: str
+    amount: float
+    note: Optional[str] = None
+    expense_date: datetime
+    created_at: datetime
 
     class Config:
         from_attributes = True

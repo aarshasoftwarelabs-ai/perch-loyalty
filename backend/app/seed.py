@@ -1,16 +1,128 @@
 from datetime import datetime, timedelta, timezone
+import json
 import os
 import random
 import uuid
 from sqlalchemy.orm import Session
 
 from .auth import hash_password
-from .models import Customer, LoyaltyCard, Merchant, Message, Shop, Transaction
+from .models import Bill, Customer, Expense, LoyaltyCard, MenuItem, Merchant, Message, Shop, Transaction
+
+SAMPLE_CAFE_MENU = [
+    ("Cold Coffee", "Beverages", 140),
+    ("Masala Chai", "Beverages", 40),
+    ("Cappuccino", "Beverages", 120),
+    ("Iced Lemon Tea", "Beverages", 90),
+    ("Paneer Grilled Sandwich", "Snacks", 160),
+    ("Peri Peri Fries", "Snacks", 110),
+    ("Classic Masala Maggi", "Snacks", 80),
+    ("Cheese Garlic Bread", "Snacks", 130),
+    ("Chocolate Brownie", "Desserts", 110),
+]
+
+
+def seed_sample_menu_for_merchant(db: Session, merchant_id: int) -> int:
+    existing_names = {
+        row[0].strip().lower()
+        for row in db.query(MenuItem.name).filter(MenuItem.merchant_id == merchant_id).all()
+    }
+    added = 0
+    for name, category, price in SAMPLE_CAFE_MENU:
+        if name.lower() not in existing_names:
+            db.add(
+                MenuItem(
+                    merchant_id=merchant_id,
+                    name=name,
+                    category=category,
+                    price=float(price),
+                    is_available=True,
+                )
+            )
+            added += 1
+    if added:
+        db.commit()
+    return added
+
+
+def ensure_demo_pos_seed(db: Session, merchant: Merchant) -> None:
+    if db.query(MenuItem).filter(MenuItem.merchant_id == merchant.id).count() == 0:
+        seed_sample_menu_for_merchant(db, merchant.id)
+
+    now = datetime.now(timezone.utc)
+    if db.query(Bill).filter(Bill.merchant_id == merchant.id).count() == 0:
+        sample_bills = [
+            (
+                "BP-0001",
+                "Table 2",
+                "upi",
+                [{"name": "Cold Coffee", "category": "Beverages", "qty": 2, "unit_price": 140, "line_total": 280},
+                 {"name": "Paneer Grilled Sandwich", "category": "Snacks", "qty": 1, "unit_price": 160, "line_total": 160}],
+                440.0,
+                0,
+            ),
+            (
+                "BP-0002",
+                "Counter",
+                "cash",
+                [{"name": "Masala Chai", "category": "Beverages", "qty": 3, "unit_price": 40, "line_total": 120},
+                 {"name": "Classic Masala Maggi", "category": "Snacks", "qty": 2, "unit_price": 80, "line_total": 160}],
+                280.0,
+                1,
+            ),
+            (
+                "BP-0003",
+                "Table 5",
+                "card",
+                [{"name": "Cappuccino", "category": "Beverages", "qty": 2, "unit_price": 120, "line_total": 240},
+                 {"name": "Chocolate Brownie", "category": "Desserts", "qty": 1, "unit_price": 110, "line_total": 110}],
+                350.0,
+                2,
+            ),
+        ]
+        for num, tbl, mode, items, total, hrs_ago in sample_bills:
+            db.add(
+                Bill(
+                    merchant_id=merchant.id,
+                    bill_number=num,
+                    table_label=tbl,
+                    subtotal=total,
+                    discount=0.0,
+                    total_amount=total,
+                    payment_mode=mode,
+                    items_json=json.dumps(items),
+                    loyalty_awarded=False,
+                    created_by="Nexus Café",
+                    created_at=now - timedelta(hours=hrs_ago),
+                )
+            )
+        db.commit()
+
+    if db.query(Expense).filter(Expense.merchant_id == merchant.id).count() == 0:
+        db.add_all([
+            Expense(
+                merchant_id=merchant.id,
+                title="Milk & Paneer (Morning Dairy)",
+                category="Vendor",
+                amount=420.0,
+                note="Daily dairy supply",
+                expense_date=now - timedelta(hours=4),
+            ),
+            Expense(
+                merchant_id=merchant.id,
+                title="Fresh Vegetables & Bread",
+                category="Kitchen",
+                amount=310.0,
+                note="Sandwich & kitchen prep",
+                expense_date=now - timedelta(hours=3),
+            ),
+        ])
+        db.commit()
 
 
 def seed_demo_merchant(db: Session) -> None:
     existing = db.query(Merchant).filter(Merchant.email == "demo@nexuscafe.com").first()
     if existing:
+        ensure_demo_pos_seed(db, existing)
         return
 
     now = datetime.now(timezone.utc)
@@ -126,6 +238,7 @@ def seed_demo_merchant(db: Session) -> None:
     )
     db.add(msg)
     db.commit()
+    ensure_demo_pos_seed(db, merchant)
 
 
 def create_default_merchant_assets(db: Session, merchant: Merchant) -> LoyaltyCard:

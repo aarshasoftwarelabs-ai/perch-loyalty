@@ -39,6 +39,18 @@ export function getSupportWhatsAppUrl(text = '') {
   return `https://wa.me/${query}`;
 }
 
+export function getTzOffsetMinutes() {
+  return -new Date().getTimezoneOffset();
+}
+
+export function formatINR(value) {
+  const num = Number(value || 0);
+  return `₹${num.toLocaleString('en-IN', {
+    minimumFractionDigits: Number.isInteger(num) ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY);
 }

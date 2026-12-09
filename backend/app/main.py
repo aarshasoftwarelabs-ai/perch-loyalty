@@ -27,13 +27,20 @@ from .auth import (
     verify_password,
 )
 from .database import Base, IS_SQLITE, SessionLocal, UPLOAD_DIR, engine, get_db, run_safe_migrations
-from .models import CheckIn, Customer, LoyaltyCard, Merchant, Message, Shop, StaffMember, Transaction
+from .models import Bill, CheckIn, Customer, Expense, LoyaltyCard, MenuItem, Merchant, Message, Shop, StaffMember, Transaction
 from .schemas import (
     AdminMerchantUpdate,
+    BillCreate,
+    BillOut,
     CardOut,
     CardUpdate,
     ChangePasswordRequest,
     CustomerOut,
+    ExpenseCreate,
+    ExpenseOut,
+    MenuItemCreate,
+    MenuItemOut,
+    MenuItemUpdate,
     MerchantLogin,
     MerchantOut,
     MerchantRegister,
@@ -48,7 +55,7 @@ from .schemas import (
     StaffOut,
     TokenOut,
 )
-from .seed import create_default_merchant_assets, seed_demo_merchant, seed_super_admin
+from .seed import create_default_merchant_assets, seed_demo_merchant, seed_sample_menu_for_merchant, seed_super_admin
 from .wallet_stubs import build_apple_wallet_stub, build_google_wallet_stub
 
 Base.metadata.create_all(bind=engine)
@@ -164,6 +171,176 @@ def compute_tier(visits_count: int, levels_json: str) -> str:
         return current
     except Exception:
         return "Bronze"
+
+
+def apply_visit_loyalty(
+    db: Session,
+    merchant: Merchant,
+    customer: Customer,
+    amount: Optional[int] = None,
+    now: Optional[datetime] = None,
+) -> Tuple[str, LoyaltyCard]:
+    """Award stamps/points/tier for one visit; caller handles cooldown checks and commit."""
+    now = now or datetime.now(timezone.utc)
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.id == customer.card_id).first()
+    if not card:
+        card = db.query(LoyaltyCard).filter(LoyaltyCard.merchant_id == merchant.id).first()
+    if not card:
+        card = create_default_merchant_assets(db, merchant)
+
+    customer.visits_count += 1
+    customer.last_stamped_at = now
+    customer.last_visit_at = now
+
+    if card.card_type == "stamps":
+        delta = amount or 1
+        customer.stamps_count += delta
+        if customer.stamps_count >= card.stamps_required:
+            customer.rewards_earned += 1
+        tx_type = "stamp"
+        note = f"+{delta} Stamp"
+    elif card.card_type == "points":
+        delta = amount or card.points_per_visit
+        customer.points_balance += delta
+        if customer.points_balance >= card.points_required:
+            customer.rewards_earned += 1
+        tx_type = "points"
+        note = f"+{delta} Points"
+    else:
+        delta = 1
+        old_tier = customer.tier_level
+        new_tier = compute_tier(customer.visits_count, card.levels_config)
+        customer.tier_level = new_tier
+        customer.stamps_count += 1
+        tx_type = "tier_upgrade" if new_tier != old_tier else "stamp"
+        note = f"Upgraded to {new_tier}" if new_tier != old_tier else "Visit recorded"
+
+    db.add(
+        Transaction(
+            merchant_id=merchant.id,
+            customer_id=customer.id,
+            card_id=card.id,
+            type=tx_type,
+            delta=delta,
+            note=note,
+            created_at=now,
+        )
+    )
+    resolve_pending_checkins(db, customer.id, now)
+    return note, card
+
+
+def get_local_day_bounds_utc(
+    date_str: Optional[str],
+    tz_offset_minutes: int,
+) -> Tuple[datetime, datetime, str]:
+    offset = timedelta(minutes=tz_offset_minutes)
+    if date_str and date_str.strip():
+        try:
+            local_day = datetime.strptime(date_str.strip(), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid date format (expected YYYY-MM-DD)")
+    else:
+        local_now = datetime.now(timezone.utc) + offset
+        local_day = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    start_utc = local_day - offset
+    end_utc = start_utc + timedelta(days=1)
+    return start_utc, end_utc, local_day.strftime("%Y-%m-%d")
+
+
+def get_local_month_bounds_utc(tz_offset_minutes: int) -> Tuple[datetime, datetime]:
+    offset = timedelta(minutes=tz_offset_minutes)
+    local_now = datetime.now(timezone.utc) + offset
+    local_month_start = local_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if local_month_start.month == 12:
+        local_next_month = local_month_start.replace(year=local_month_start.year + 1, month=1)
+    else:
+        local_next_month = local_month_start.replace(month=local_month_start.month + 1)
+    return local_month_start - offset, local_next_month - offset
+
+
+def serialize_bill(bill: Bill) -> BillOut:
+    try:
+        parsed_items = json.loads(bill.items_json or "[]")
+    except Exception:
+        parsed_items = []
+    return BillOut(
+        id=bill.id,
+        bill_number=bill.bill_number,
+        customer_id=bill.customer_id,
+        customer_name=bill.customer_name,
+        customer_phone=bill.customer_phone,
+        table_label=bill.table_label,
+        subtotal=round(float(bill.subtotal or 0), 2),
+        discount=round(float(bill.discount or 0), 2),
+        total_amount=round(float(bill.total_amount or 0), 2),
+        payment_mode=bill.payment_mode,
+        items=parsed_items,
+        loyalty_awarded=bool(bill.loyalty_awarded),
+        created_by=bill.created_by,
+        created_at=bill.created_at,
+    )
+
+
+def compute_bills_summary(
+    db: Session,
+    merchant_id: int,
+    start_utc: datetime,
+    end_utc: datetime,
+) -> dict:
+    bills = (
+        db.query(Bill)
+        .filter(
+            Bill.merchant_id == merchant_id,
+            Bill.created_at >= start_utc,
+            Bill.created_at < end_utc,
+        )
+        .order_by(Bill.created_at.desc())
+        .all()
+    )
+    cash_total = 0.0
+    upi_total = 0.0
+    card_total = 0.0
+    item_counts: dict[str, dict] = {}
+
+    for bill in bills:
+        amt = float(bill.total_amount or 0)
+        if bill.payment_mode == "upi":
+            upi_total += amt
+        elif bill.payment_mode == "card":
+            card_total += amt
+        else:
+            cash_total += amt
+
+        try:
+            for item in json.loads(bill.items_json or "[]"):
+                name = str(item.get("name") or "Item")
+                qty = int(item.get("qty") or 0)
+                rev = float(item.get("line_total") or 0)
+                if name not in item_counts:
+                    item_counts[name] = {"name": name, "qty": 0, "revenue": 0.0}
+                item_counts[name]["qty"] += qty
+                item_counts[name]["revenue"] += rev
+        except Exception:
+            pass
+
+    total_sales = round(cash_total + upi_total + card_total, 2)
+    bills_count = len(bills)
+    top_items = sorted(item_counts.values(), key=lambda x: x["qty"], reverse=True)[:5]
+    for t in top_items:
+        t["revenue"] = round(t["revenue"], 2)
+
+    return {
+        "total_sales": total_sales,
+        "cash_total": round(cash_total, 2),
+        "upi_total": round(upi_total, 2),
+        "card_total": round(card_total, 2),
+        "bills_count": bills_count,
+        "average_bill": round(total_sales / bills_count, 2) if bills_count else 0.0,
+        "top_items": top_items,
+        "bills": [serialize_bill(b) for b in bills],
+    }
 
 
 def ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
@@ -351,6 +528,7 @@ def delete_staff(
 
 @app.get("/api/dashboard/home")
 def dashboard_home(
+    tz_offset_minutes: int = Query(default=330, ge=-720, le=840),
     auth_info: Tuple[Merchant, str, Optional[str]] = Depends(get_current_auth),
     db: Session = Depends(get_db),
 ):
@@ -375,6 +553,33 @@ def dashboard_home(
         .limit(8)
         .all()
     )
+    finance = None
+    if role == "owner":
+        start_utc, end_utc, _ = get_local_day_bounds_utc(None, tz_offset_minutes)
+        day_sales = (
+            db.query(func.coalesce(func.sum(Bill.total_amount), 0.0))
+            .filter(Bill.merchant_id == merchant.id, Bill.created_at >= start_utc, Bill.created_at < end_utc)
+            .scalar()
+        )
+        day_bills = (
+            db.query(Bill)
+            .filter(Bill.merchant_id == merchant.id, Bill.created_at >= start_utc, Bill.created_at < end_utc)
+            .count()
+        )
+        day_expenses = (
+            db.query(func.coalesce(func.sum(Expense.amount), 0.0))
+            .filter(Expense.merchant_id == merchant.id, Expense.expense_date >= start_utc, Expense.expense_date < end_utc)
+            .scalar()
+        )
+        s_val = round(float(day_sales or 0), 2)
+        e_val = round(float(day_expenses or 0), 2)
+        finance = {
+            "today_sales": s_val,
+            "today_expenses": e_val,
+            "today_profit": round(s_val - e_val, 2),
+            "today_bills": day_bills,
+        }
+
     return {
         "merchant": serialize_merchant(merchant, role=role, staff_name=staff_name),
         "card": CardOut.model_validate(card) if card else None,
@@ -383,6 +588,7 @@ def dashboard_home(
             "total_stamps": int(total_stamps or 0),
             "total_rewards": total_rewards,
         },
+        "finance": finance,
         "recent_activity": [
             {
                 "id": tx.id,
@@ -703,7 +909,6 @@ def scan_stamp(
     db: Session = Depends(get_db),
 ):
     customer = resolve_customer_for_merchant(payload.pass_token, merchant.id, db)
-    card = db.query(LoyaltyCard).filter(LoyaltyCard.id == customer.card_id).first()
 
     now = datetime.now(timezone.utc)
     last_stamped = ensure_utc(customer.last_stamped_at)
@@ -713,44 +918,7 @@ def scan_stamp(
             detail="Already stamped a minute ago",
         )
 
-    customer.visits_count += 1
-    customer.last_stamped_at = now
-    customer.last_visit_at = now
-
-    if card.card_type == "stamps":
-        delta = payload.amount or 1
-        customer.stamps_count += delta
-        if customer.stamps_count >= card.stamps_required:
-            customer.rewards_earned += 1
-        tx_type = "stamp"
-        note = f"+{delta} Stamp"
-    elif card.card_type == "points":
-        delta = payload.amount or card.points_per_visit
-        customer.points_balance += delta
-        if customer.points_balance >= card.points_required:
-            customer.rewards_earned += 1
-        tx_type = "points"
-        note = f"+{delta} Points"
-    else:
-        delta = 1
-        old_tier = customer.tier_level
-        new_tier = compute_tier(customer.visits_count, card.levels_config)
-        customer.tier_level = new_tier
-        customer.stamps_count += 1
-        tx_type = "tier_upgrade" if new_tier != old_tier else "stamp"
-        note = f"Upgraded to {new_tier}" if new_tier != old_tier else "Visit recorded"
-
-    tx = Transaction(
-        merchant_id=merchant.id,
-        customer_id=customer.id,
-        card_id=card.id,
-        type=tx_type,
-        delta=delta,
-        note=note,
-        created_at=now,
-    )
-    db.add(tx)
-    resolve_pending_checkins(db, customer.id, now)
+    note, card = apply_visit_loyalty(db, merchant, customer, amount=payload.amount, now=now)
     db.commit()
     db.refresh(customer)
 
@@ -1199,3 +1367,349 @@ def admin_update_merchant(
         "days_remaining": days_left,
         "notes": target.notes or "",
     }
+
+
+# ─── POS Menu Management ────────────────────────────────────────────────────────
+
+@app.get("/api/menu", response_model=list[MenuItemOut])
+def list_menu_items(
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(MenuItem)
+        .filter(MenuItem.merchant_id == merchant.id)
+        .order_by(MenuItem.category.asc(), MenuItem.name.asc())
+        .all()
+    )
+    return [MenuItemOut.model_validate(r) for r in rows]
+
+
+@app.post("/api/menu", response_model=MenuItemOut)
+def create_menu_item(
+    payload: MenuItemCreate,
+    merchant: Merchant = Depends(get_owner_merchant),
+    db: Session = Depends(get_db),
+):
+    item = MenuItem(
+        merchant_id=merchant.id,
+        name=payload.name.strip(),
+        category=payload.category.strip() or "Beverages",
+        price=round(float(payload.price), 2),
+        is_available=payload.is_available,
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return MenuItemOut.model_validate(item)
+
+
+@app.post("/api/menu/seed-sample")
+def seed_menu_sample(
+    merchant: Merchant = Depends(get_owner_merchant),
+    db: Session = Depends(get_db),
+):
+    added = seed_sample_menu_for_merchant(db, merchant.id)
+    return {"added": added}
+
+
+@app.put("/api/menu/{item_id}", response_model=MenuItemOut)
+def update_menu_item(
+    item_id: int,
+    payload: MenuItemUpdate,
+    merchant: Merchant = Depends(get_owner_merchant),
+    db: Session = Depends(get_db),
+):
+    item = (
+        db.query(MenuItem)
+        .filter(MenuItem.id == item_id, MenuItem.merchant_id == merchant.id)
+        .first()
+    )
+    if not item:
+        raise HTTPException(status_code=404, detail="Menu item not found")
+    if payload.name is not None:
+        item.name = payload.name.strip()
+    if payload.category is not None:
+        item.category = payload.category.strip() or item.category
+    if payload.price is not None:
+        item.price = round(float(payload.price), 2)
+    if payload.is_available is not None:
+        item.is_available = payload.is_available
+    db.commit()
+    db.refresh(item)
+    return MenuItemOut.model_validate(item)
+
+
+@app.delete("/api/menu/{item_id}")
+def delete_menu_item(
+    item_id: int,
+    merchant: Merchant = Depends(get_owner_merchant),
+    db: Session = Depends(get_db),
+):
+    item = (
+        db.query(MenuItem)
+        .filter(MenuItem.id == item_id, MenuItem.merchant_id == merchant.id)
+        .first()
+    )
+    if not item:
+        raise HTTPException(status_code=404, detail="Menu item not found")
+    db.delete(item)
+    db.commit()
+    return {"ok": True}
+
+
+# ─── Quick Billing & Day Closing ────────────────────────────────────────────────
+
+@app.post("/api/bills")
+def create_bill(
+    payload: BillCreate,
+    auth_info: Tuple[Merchant, str, Optional[str]] = Depends(get_current_auth),
+    db: Session = Depends(get_db),
+):
+    merchant, role, staff_name = auth_info
+    is_active, _ = compute_subscription_state(merchant)
+    if not is_active:
+        raise HTTPException(
+            status_code=402,
+            detail="Your BitePass trial or subscription has expired. Contact BitePass support to renew.",
+        )
+
+    line_items = []
+    subtotal = 0.0
+    for line in payload.items:
+        if line.menu_item_id is not None:
+            menu_item = (
+                db.query(MenuItem)
+                .filter(MenuItem.id == line.menu_item_id, MenuItem.merchant_id == merchant.id)
+                .first()
+            )
+            if not menu_item:
+                raise HTTPException(status_code=404, detail="One of the selected menu items was not found")
+            item_name = menu_item.name
+            item_cat = menu_item.category
+            unit_price = float(menu_item.price)
+        else:
+            if not line.name or not line.name.strip() or line.unit_price is None:
+                raise HTTPException(status_code=400, detail="Custom item requires name and unit_price")
+            item_name = line.name.strip()
+            item_cat = "Custom"
+            unit_price = float(line.unit_price)
+
+        line_total = round(unit_price * line.qty, 2)
+        subtotal += line_total
+        line_items.append({
+            "menu_item_id": line.menu_item_id,
+            "name": item_name,
+            "category": item_cat,
+            "qty": line.qty,
+            "unit_price": round(unit_price, 2),
+            "line_total": line_total,
+        })
+
+    subtotal = round(subtotal, 2)
+    discount = round(float(payload.discount or 0.0), 2)
+    if discount > subtotal:
+        raise HTTPException(status_code=400, detail="Discount cannot exceed subtotal")
+    total_amount = round(subtotal - discount, 2)
+
+    customer: Optional[Customer] = None
+    loyalty_awarded = False
+    loyalty_note: Optional[str] = None
+    now = datetime.now(timezone.utc)
+
+    lookup_val = (payload.customer_lookup or "").strip()
+    if lookup_val:
+        try:
+            customer = resolve_customer_for_merchant(lookup_val, merchant.id, db)
+        except HTTPException:
+            digits = re.sub(r"\D", "", lookup_val)
+            if len(digits) >= 7:
+                card = db.query(LoyaltyCard).filter(LoyaltyCard.merchant_id == merchant.id).first()
+                if not card:
+                    card = create_default_merchant_assets(db, merchant)
+                guest_name = (payload.customer_name or "").strip() or f"Guest {digits[-4:]}"
+                customer = Customer(
+                    merchant_id=merchant.id,
+                    card_id=card.id,
+                    name=guest_name,
+                    phone=digits,
+                    email=None,
+                    marketing_opt_in=True,
+                    pass_token=uuid.uuid4().hex[:16],
+                    stamps_count=0,
+                    points_balance=0,
+                    visits_count=0,
+                    tier_level=compute_tier(0, card.levels_config),
+                )
+                db.add(customer)
+                db.flush()
+                loyalty_note = "New loyalty card created"
+
+    if customer and payload.award_loyalty:
+        last_stamped = ensure_utc(customer.last_stamped_at)
+        if last_stamped and (now - last_stamped) < timedelta(seconds=60):
+            loyalty_note = "Bill paid (customer was already stamped within 60s)"
+        else:
+            note, _ = apply_visit_loyalty(db, merchant, customer, now=now)
+            loyalty_awarded = True
+            loyalty_note = f"{note} awarded to {customer.name}"
+
+    existing_count = db.query(Bill).filter(Bill.merchant_id == merchant.id).count()
+    bill_number = f"BP-{existing_count + 1:04d}"
+    creator = f"Staff: {staff_name}" if role == "staff" and staff_name else merchant.business_name
+
+    bill = Bill(
+        merchant_id=merchant.id,
+        bill_number=bill_number,
+        customer_id=customer.id if customer else None,
+        customer_name=customer.name if customer else (payload.customer_name.strip() if payload.customer_name else None),
+        customer_phone=customer.phone if customer else None,
+        table_label=payload.table_label.strip() if payload.table_label and payload.table_label.strip() else "Counter",
+        subtotal=subtotal,
+        discount=discount,
+        total_amount=total_amount,
+        payment_mode=payload.payment_mode,
+        items_json=json.dumps(line_items),
+        loyalty_awarded=loyalty_awarded,
+        created_by=creator,
+        created_at=now,
+    )
+    db.add(bill)
+    db.commit()
+    db.refresh(bill)
+    if customer:
+        db.refresh(customer)
+
+    return {
+        "bill": serialize_bill(bill),
+        "customer": CustomerOut.model_validate(customer) if customer else None,
+        "loyalty_note": loyalty_note,
+    }
+
+
+@app.get("/api/billing/day-closing")
+def get_day_closing(
+    date: Optional[str] = Query(default=None),
+    tz_offset_minutes: int = Query(default=330, ge=-720, le=840),
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    start_utc, end_utc, resolved_date = get_local_day_bounds_utc(date, tz_offset_minutes)
+    summary = compute_bills_summary(db, merchant.id, start_utc, end_utc)
+    summary["date"] = resolved_date
+    return summary
+
+
+# ─── Expenses & Profit (Owner Only) ─────────────────────────────────────────────
+
+@app.get("/api/expenses")
+def list_expenses_and_profit(
+    tz_offset_minutes: int = Query(default=330, ge=-720, le=840),
+    merchant: Merchant = Depends(get_owner_merchant),
+    db: Session = Depends(get_db),
+):
+    day_start, day_end, today_str = get_local_day_bounds_utc(None, tz_offset_minutes)
+    month_start, month_end = get_local_month_bounds_utc(tz_offset_minutes)
+
+    day_sales_summary = compute_bills_summary(db, merchant.id, day_start, day_end)
+    month_sales_summary = compute_bills_summary(db, merchant.id, month_start, month_end)
+
+    month_expenses = (
+        db.query(Expense)
+        .filter(
+            Expense.merchant_id == merchant.id,
+            Expense.expense_date >= month_start,
+            Expense.expense_date < month_end,
+        )
+        .order_by(Expense.expense_date.desc(), Expense.id.desc())
+        .all()
+    )
+    recent_expenses = (
+        db.query(Expense)
+        .filter(Expense.merchant_id == merchant.id)
+        .order_by(Expense.expense_date.desc(), Expense.id.desc())
+        .limit(50)
+        .all()
+    )
+
+    today_exp_total = 0.0
+    month_exp_total = 0.0
+    category_totals: dict[str, float] = {}
+    for exp in month_expenses:
+        amt = round(float(exp.amount or 0), 2)
+        month_exp_total += amt
+        category_totals[exp.category] = round(category_totals.get(exp.category, 0.0) + amt, 2)
+        exp_dt = ensure_utc(exp.expense_date)
+        if exp_dt and day_start <= exp_dt < day_end:
+            today_exp_total += amt
+
+    today_exp_total = round(today_exp_total, 2)
+    month_exp_total = round(month_exp_total, 2)
+    today_sales = day_sales_summary["total_sales"]
+    month_sales = month_sales_summary["total_sales"]
+
+    return {
+        "today_date": today_str,
+        "summary": {
+            "today_sales": today_sales,
+            "today_expenses": today_exp_total,
+            "today_profit": round(today_sales - today_exp_total, 2),
+            "month_sales": month_sales,
+            "month_expenses": month_exp_total,
+            "month_profit": round(month_sales - month_exp_total, 2),
+            "cash_today": day_sales_summary["cash_total"],
+            "upi_today": day_sales_summary["upi_total"],
+            "card_today": day_sales_summary["card_total"],
+        },
+        "expense_by_category": [
+            {"category": cat, "amount": amt}
+            for cat, amt in sorted(category_totals.items(), key=lambda kv: kv[1], reverse=True)
+        ],
+        "top_items": month_sales_summary["top_items"],
+        "expenses": [ExpenseOut.model_validate(e) for e in recent_expenses],
+    }
+
+
+@app.post("/api/expenses", response_model=ExpenseOut)
+def create_expense(
+    payload: ExpenseCreate,
+    tz_offset_minutes: int = Query(default=330, ge=-720, le=840),
+    merchant: Merchant = Depends(get_owner_merchant),
+    db: Session = Depends(get_db),
+):
+    if payload.expense_date and payload.expense_date.strip():
+        start_utc, _, _ = get_local_day_bounds_utc(payload.expense_date, tz_offset_minutes)
+        exp_dt = start_utc + timedelta(hours=12)
+    else:
+        exp_dt = datetime.now(timezone.utc)
+
+    exp = Expense(
+        merchant_id=merchant.id,
+        title=payload.title.strip(),
+        category=payload.category.strip() or "Other",
+        amount=round(float(payload.amount), 2),
+        note=payload.note.strip() if payload.note else None,
+        expense_date=exp_dt,
+    )
+    db.add(exp)
+    db.commit()
+    db.refresh(exp)
+    return ExpenseOut.model_validate(exp)
+
+
+@app.delete("/api/expenses/{expense_id}")
+def delete_expense(
+    expense_id: int,
+    merchant: Merchant = Depends(get_owner_merchant),
+    db: Session = Depends(get_db),
+):
+    exp = (
+        db.query(Expense)
+        .filter(Expense.id == expense_id, Expense.merchant_id == merchant.id)
+        .first()
+    )
+    if not exp:
+        raise HTTPException(status_code=404, detail="Expense not found")
+    db.delete(exp)
+    db.commit()
+    return {"ok": True}

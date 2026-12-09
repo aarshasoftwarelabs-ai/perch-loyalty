@@ -4,8 +4,10 @@ import { apiRequest, clearToken, getToken, warmUpBackend } from './api';
 import DashboardLayout from './components/DashboardLayout';
 import AdminPage from './pages/AdminPage';
 import AuthPage from './pages/AuthPage';
+import BillingPage from './pages/BillingPage';
 import CardsPage from './pages/CardsPage';
 import CustomersPage from './pages/CustomersPage';
+import ExpensesPage from './pages/ExpensesPage';
 import HomePage from './pages/HomePage';
 import MessagesPage from './pages/MessagesPage';
 import PublicJoinPage from './pages/PublicJoinPage';
@@ -74,6 +76,8 @@ export default function App() {
         >
           <Route index element={<Navigate to="home" replace />} />
           <Route path="home" element={<HomePage />} />
+          <Route path="billing" element={<BillingPage merchant={merchant} />} />
+          <Route path="expenses" element={<ExpensesPage merchant={merchant} />} />
           <Route path="cards" element={<CardsPage merchant={merchant} />} />
           <Route path="scan" element={<ScanPage merchant={merchant} />} />
           <Route path="customers" element={<CustomersPage />} />

@@ -190,7 +190,83 @@ def run_tests():
         r = c.post("/api/scan/stamp", headers=staff_headers, json={"pass_token": staff_scan_token})
         assert r.status_code == 200 and r.json()["customer"]["stamps_count"] == 1, r.text
 
-        # 13. Staff change password + Owner delete staff + Super Admin reset owner password
+        # 13. POS Menu, Quick Billing (Cash/UPI/Card + Auto-Stamp), Day Closing & Expenses/Profit
+        r = c.post("/api/menu/seed-sample", headers=headers)
+        assert r.status_code == 200 and r.json()["added"] > 0, r.text
+
+        r = c.post(
+            "/api/menu",
+            headers=headers,
+            json={"name": "Special Kulhad Chai", "category": "Beverages", "price": 50},
+        )
+        assert r.status_code == 200, r.text
+        chai_item_id = r.json()["id"]
+
+        # Staff cannot edit menu or view owner expenses/profit
+        r = c.post(
+            "/api/menu",
+            headers=staff_headers,
+            json={"name": "Hack Item", "category": "Beverages", "price": 10},
+        )
+        assert r.status_code == 403, f"Expected 403 for staff menu add, got {r.status_code}: {r.text}"
+
+        r = c.get("/api/expenses", headers=staff_headers)
+        assert r.status_code == 403, f"Expected 403 for staff expenses, got {r.status_code}: {r.text}"
+
+        # Staff creates UPI bill with discount & new customer auto-stamp
+        r = c.post(
+            "/api/bills",
+            headers=staff_headers,
+            json={
+                "items": [{"menu_item_id": chai_item_id, "qty": 3}],
+                "payment_mode": "upi",
+                "discount": 10,
+                "table_label": "Table 4",
+                "customer_lookup": "9898077777",
+                "customer_name": "POS Guest",
+                "award_loyalty": True,
+            },
+        )
+        assert r.status_code == 200, r.text
+        bill_res = r.json()
+        assert bill_res["bill"]["subtotal"] == 150.0
+        assert bill_res["bill"]["total_amount"] == 140.0
+        assert bill_res["bill"]["loyalty_awarded"] is True
+        assert bill_res["customer"]["stamps_count"] == 1
+
+        # Staff can view Day Closing tally
+        r = c.get("/api/billing/day-closing?tz_offset_minutes=330", headers=staff_headers)
+        assert r.status_code == 200 and r.json()["upi_total"] >= 140.0, r.text
+
+        # Staff dashboard home omits owner profit figures
+        r = c.get("/api/dashboard/home?tz_offset_minutes=330", headers=staff_headers)
+        assert r.status_code == 200 and r.json()["finance"] is None, r.text
+
+        # Owner logs expense & verifies net profit + dashboard finance
+        r = c.post(
+            "/api/expenses?tz_offset_minutes=330",
+            headers=headers,
+            json={"title": "Milk Supply", "category": "Vendor", "amount": 40},
+        )
+        assert r.status_code == 200, r.text
+        exp_id = r.json()["id"]
+
+        r = c.get("/api/expenses?tz_offset_minutes=330", headers=headers)
+        assert r.status_code == 200, r.text
+        exp_summary = r.json()["summary"]
+        assert exp_summary["today_sales"] >= 140.0
+        assert exp_summary["today_expenses"] >= 40.0
+        assert exp_summary["today_profit"] == round(exp_summary["today_sales"] - exp_summary["today_expenses"], 2)
+
+        r = c.get("/api/dashboard/home?tz_offset_minutes=330", headers=headers)
+        assert r.status_code == 200 and r.json()["finance"]["today_profit"] == exp_summary["today_profit"], r.text
+
+        r = c.delete(f"/api/expenses/{exp_id}", headers=headers)
+        assert r.status_code == 200, r.text
+        r = c.delete(f"/api/menu/{chai_item_id}", headers=headers)
+        assert r.status_code == 200, r.text
+
+        # 14. Staff change password + Owner delete staff + Super Admin reset owner password
         r = c.post(
             "/api/auth/change-password",
             headers=staff_headers,

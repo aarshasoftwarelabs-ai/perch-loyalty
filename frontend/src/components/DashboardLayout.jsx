@@ -10,8 +10,10 @@ import {
   LogOut,
   MapPin,
   MessageSquare,
+  Receipt,
   ShieldCheck,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { apiRequest, clearToken, getSupportWhatsAppUrl } from '../api';
@@ -19,6 +21,8 @@ import { BitePassLogo } from './BrandLogo';
 
 const NAV_ITEMS = [
   { to: '/app/home', label: 'Home', icon: Home },
+  { to: '/app/billing', label: 'Billing (POS)', icon: Receipt },
+  { to: '/app/expenses', label: 'Kharcha & Profit', icon: Wallet },
   { to: '/app/cards', label: 'Cards', icon: CreditCard },
   { to: '/app/scan', label: 'Check-Ins', icon: BellRing },
   { to: '/app/customers', label: 'Customers', icon: Users },
@@ -27,7 +31,7 @@ const NAV_ITEMS = [
   { to: '/app/reports', label: 'Reports', icon: BarChart3 },
 ];
 
-const STAFF_PATHS = new Set(['/app/home', '/app/scan', '/app/customers']);
+const STAFF_PATHS = new Set(['/app/home', '/app/billing', '/app/scan', '/app/customers']);
 
 export default function DashboardLayout({ merchant, onLogout }) {
   const navigate = useNavigate();

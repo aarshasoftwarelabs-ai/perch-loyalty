@@ -8,14 +8,17 @@ import {
   Copy,
   ExternalLink,
   Printer,
+  Receipt,
   Shield,
   Sparkles,
   Stamp,
   Trash2,
+  TrendingUp,
   UserPlus,
   Users,
+  Wallet,
 } from 'lucide-react';
-import { apiRequest, getPublicUrl } from '../api';
+import { apiRequest, formatINR, getPublicUrl, getTzOffsetMinutes } from '../api';
 import { MerchantAvatar, BitePassLogo } from '../components/BrandLogo';
 
 export default function HomePage() {
@@ -29,7 +32,7 @@ export default function HomePage() {
   const [staffError, setStaffError] = useState('');
 
   useEffect(() => {
-    apiRequest('/api/dashboard/home')
+    apiRequest(`/api/dashboard/home?tz_offset_minutes=${getTzOffsetMinutes()}`)
       .then((res) => {
         setData(res);
         if (res?.merchant?.role !== 'staff') {
@@ -77,7 +80,7 @@ export default function HomePage() {
     }
   }
 
-  const { merchant, card, stats, recent_activity } = data;
+  const { merchant, card, stats, finance, recent_activity } = data;
   const joinUrl = getPublicUrl(`/join/${card?.join_code}`);
 
   function handleCopy() {
@@ -97,7 +100,13 @@ export default function HomePage() {
             Regular customers banane ka poora system — bas ek QR code mein.
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            to="/app/billing"
+            className="px-4 py-2.5 rounded-xl bg-white hover:bg-[#EFF4F0] border border-[#DCE6DF] text-[#143628] text-sm font-bold inline-flex items-center gap-2 transition shadow-xs"
+          >
+            <Receipt className="w-4 h-4" /> Quick Bill
+          </Link>
           <Link
             to="/app/scan"
             className="px-4 py-2.5 rounded-xl bg-[#143628] hover:bg-[#1B4735] text-white text-sm font-bold inline-flex items-center gap-2 transition shadow-sm"
@@ -106,6 +115,71 @@ export default function HomePage() {
           </Link>
         </div>
       </div>
+
+      {/* Owner Today's POS & Profit Strip */}
+      {finance && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <Link
+            to="/app/billing"
+            className="bg-white hover:border-[#143628] rounded-2xl border border-[#E2EAE4] p-5 flex items-center justify-between gap-3 transition"
+          >
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-[#6B8074]">
+                Aaj Ki Sale
+              </div>
+              <div className="text-2xl font-extrabold text-[#111C16] mt-0.5">
+                {formatINR(finance.today_sales)}
+              </div>
+              <div className="text-[11px] text-[#5E7066] mt-0.5">
+                {finance.today_bills} bills today →
+              </div>
+            </div>
+            <div className="w-11 h-11 rounded-xl bg-[#E7F0EA] text-[#143628] flex items-center justify-center shrink-0">
+              <Receipt className="w-5 h-5" />
+            </div>
+          </Link>
+
+          <Link
+            to="/app/expenses"
+            className="bg-white hover:border-[#143628] rounded-2xl border border-[#E2EAE4] p-5 flex items-center justify-between gap-3 transition"
+          >
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-[#6B8074]">
+                Aaj Ka Kharcha
+              </div>
+              <div className="text-2xl font-extrabold text-red-600 mt-0.5">
+                {formatINR(finance.today_expenses)}
+              </div>
+              <div className="text-[11px] text-[#5E7066] mt-0.5">Log daily expenses →</div>
+            </div>
+            <div className="w-11 h-11 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+              <Wallet className="w-5 h-5" />
+            </div>
+          </Link>
+
+          <Link
+            to="/app/expenses"
+            className="bg-[#143628] hover:bg-[#1B4735] text-white rounded-2xl p-5 flex items-center justify-between gap-3 transition shadow-sm"
+          >
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wider text-[#B8CEC0]">
+                Aaj Ka Net Profit
+              </div>
+              <div
+                className={`text-2xl font-extrabold mt-0.5 ${
+                  finance.today_profit < 0 ? 'text-red-300' : 'text-white'
+                }`}
+              >
+                {formatINR(finance.today_profit)}
+              </div>
+              <div className="text-[11px] text-[#D3E3D9] mt-0.5">View full breakdown →</div>
+            </div>
+            <div className="w-11 h-11 rounded-xl bg-white/10 text-[#F7B955] flex items-center justify-center shrink-0">
+              <TrendingUp className="w-5 h-5" />
+            </div>
+          </Link>
+        </div>
+      )}
 
       {/* Quick KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

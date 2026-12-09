@@ -154,3 +154,48 @@ class StaffMember(Base):
     password_hash = Column(String(255), nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=utcnow)
+
+
+class MenuItem(Base):
+    __tablename__ = "menu_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    merchant_id = Column(Integer, ForeignKey("merchants.id"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    category = Column(String(60), default="Beverages", nullable=False)
+    price = Column(Float, nullable=False)
+    is_available = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=utcnow)
+
+
+class Bill(Base):
+    __tablename__ = "bills"
+
+    id = Column(Integer, primary_key=True, index=True)
+    merchant_id = Column(Integer, ForeignKey("merchants.id"), nullable=False, index=True)
+    bill_number = Column(String(40), nullable=False)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=True)
+    customer_name = Column(String(120), nullable=True)
+    customer_phone = Column(String(30), nullable=True)
+    table_label = Column(String(40), nullable=True)
+    subtotal = Column(Float, default=0.0, nullable=False)
+    discount = Column(Float, default=0.0, nullable=False)
+    total_amount = Column(Float, default=0.0, nullable=False)
+    payment_mode = Column(String(20), default="cash", nullable=False)
+    items_json = Column(Text, default="[]", nullable=False)
+    loyalty_awarded = Column(Boolean, default=False, nullable=False)
+    created_by = Column(String(120), nullable=True)
+    created_at = Column(DateTime, default=utcnow, index=True)
+
+
+class Expense(Base):
+    __tablename__ = "expenses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    merchant_id = Column(Integer, ForeignKey("merchants.id"), nullable=False, index=True)
+    title = Column(String(160), nullable=False)
+    category = Column(String(60), default="Other", nullable=False)
+    amount = Column(Float, nullable=False)
+    note = Column(String(255), nullable=True)
+    expense_date = Column(DateTime, default=utcnow, index=True)
+    created_at = Column(DateTime, default=utcnow)
