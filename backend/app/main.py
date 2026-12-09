@@ -39,7 +39,7 @@ from .wallet_stubs import build_apple_wallet_stub, build_google_wallet_stub
 
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="Perch Loyalty SaaS API", version="1.0.0")
+app = FastAPI(title="BitePass Loyalty SaaS API", version="1.0.0")
 
 cors_origins_env = os.environ.get("CORS_ORIGINS", "*").strip()
 cors_origins = (

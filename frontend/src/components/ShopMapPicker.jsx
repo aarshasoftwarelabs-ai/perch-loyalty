@@ -934,7 +934,7 @@ export default function ShopMapPicker({
 
           <div className="pointer-events-auto hidden sm:flex items-center gap-1 shrink-0 bg-white/92 backdrop-blur-md border border-[#DCE5DF] rounded-2xl p-1 shadow-md">
             {[
-              { id: 'perch', label: 'Perch' },
+              { id: 'perch', label: 'BitePass' },
               { id: 'dark', label: 'Dark' },
               { id: 'satellite', label: 'Satellite' },
             ].map((opt) => (
@@ -1008,7 +1008,7 @@ export default function ShopMapPicker({
       <div className="flex sm:hidden items-center justify-between gap-2 bg-[#FAFBF9] border border-[#E2EAE4] rounded-2xl p-1.5">
         <div className="flex gap-1">
           {[
-            { id: 'perch', label: 'Perch' },
+            { id: 'perch', label: 'BitePass' },
             { id: 'dark', label: 'Dark' },
             { id: 'satellite', label: 'Satellite' },
           ].map((opt) => (

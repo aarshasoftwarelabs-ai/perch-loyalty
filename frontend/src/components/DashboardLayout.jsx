@@ -39,7 +39,7 @@ export default function DashboardLayout({ merchant, onLogout }) {
         <div className="px-6 py-5 border-b border-[#EEF3EF] flex items-center justify-between md:justify-start gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <PerchBirdMark className="w-6 h-6 text-[#143628] shrink-0" />
-            <span className="font-extrabold text-base text-[#111C16] tracking-tight">Perch</span>
+            <span className="font-extrabold text-base text-[#111C16] tracking-tight">BitePass</span>
             <span className="text-[#8CA094]">–</span>
             <span className="text-sm font-semibold text-[#3C5246] truncate">
               {merchant?.business_name || 'Your Shop'}

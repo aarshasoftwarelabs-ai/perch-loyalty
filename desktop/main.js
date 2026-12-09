@@ -7,7 +7,7 @@ function createMainWindow() {
     height: 820,
     minWidth: 960,
     minHeight: 680,
-    title: 'Perch Loyalty',
+    title: 'BitePass',
     backgroundColor: '#F6F8F6',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

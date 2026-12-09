@@ -1,7 +1,7 @@
 {
-  "name": "perch-loyalty-desktop",
+  "name": "bitepass-desktop",
   "version": "1.0.0",
-  "description": "Perch Loyalty Desktop Software for Cafes & Restaurants",
+  "description": "BitePass Desktop Software for Cafes & Restaurants",
   "main": "main.js",
   "scripts": {
     "prepare-ui": "node scripts/prepare-renderer.js",
@@ -9,8 +9,8 @@
     "dist": "node scripts/prepare-renderer.js && electron-builder --win"
   },
   "build": {
-    "appId": "com.perch.loyalty",
-    "productName": "Perch Loyalty",
+    "appId": "com.aarsha.bitepass",
+    "productName": "BitePass",
     "directories": {
       "output": "release"
     },
@@ -27,7 +27,7 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "shortcutName": "Perch Loyalty"
+      "shortcutName": "BitePass"
     }
   },
   "devDependencies": {

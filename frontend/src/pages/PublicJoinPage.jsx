@@ -137,7 +137,7 @@ export default function PublicJoinPage() {
 
           <div className="pt-2 flex items-center justify-center gap-1.5 text-[11px] font-semibold text-[#6B8074]">
             <PerchBirdMark className="w-3.5 h-3.5 text-[#143628]" />
-            No app install needed · Powered by Perch
+            No app install needed · Powered by BitePass
           </div>
         </form>
       </div>

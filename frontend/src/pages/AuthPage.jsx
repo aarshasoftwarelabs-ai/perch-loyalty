@@ -61,7 +61,7 @@ export default function AuthPage({ mode = 'login', onAuthSuccess }) {
               <PerchBirdMark className="w-6 h-6 text-[#143628]" />
             </div>
             <div>
-              <div className="text-xl font-extrabold tracking-tight text-[#111C16]">perch</div>
+              <div className="text-xl font-extrabold tracking-tight text-[#111C16]">BitePass</div>
               <div className="text-xs text-[#5E7066]">Digital Loyalty Cards</div>
             </div>
           </div>

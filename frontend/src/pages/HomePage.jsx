@@ -153,7 +153,7 @@ export default function HomePage() {
 
             <div className="mt-5 pt-3 border-t border-[#F0F4F1] flex items-center justify-center gap-1.5 text-[11px] font-semibold text-[#5E7066]">
               <PerchBirdMark className="w-3.5 h-3.5 text-[#143628]" />
-              Powered by Perch
+              Powered by BitePass
             </div>
           </div>
 

@@ -42,7 +42,7 @@ export default function App() {
   if (checking) {
     return (
       <div className="min-h-screen flex items-center justify-center text-sm text-[#5E7066]">
-        Loading Perch...
+        Loading BitePass...
       </div>
     );
   }
