@@ -244,53 +244,186 @@ function formatPhotonLabel(props) {
   return [...new Set(parts)].join(', ');
 }
 
-async function searchPlacesFuzzy(queryText) {
-  // 1. Try Photon (typo-tolerant OpenStreetMap search)
-  try {
-    const photonRes = await fetch(
-      `https://photon.komoot.io/api/?q=${encodeURIComponent(queryText)}&limit=6`
-    );
-    if (photonRes.ok) {
-      const data = await photonRes.json();
-      const features = Array.isArray(data?.features) ? data.features : [];
-      if (features.length > 0) {
-        return features.map((f, idx) => ({
-          id: `photon-${f.properties?.osm_id || idx}-${idx}`,
-          lat: f.geometry.coordinates[1],
-          lng: f.geometry.coordinates[0],
-          label: formatPhotonLabel(f.properties || {}) || queryText,
-        }));
+function parseDirectCoordsOrGoogleUrl(text) {
+  const trimmed = text.trim();
+  // Match raw "lat, lng"
+  const rawMatch = trimmed.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (rawMatch) {
+    const lat = Number(rawMatch[1]);
+    const lng = Number(rawMatch[2]);
+    if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+      return { lat, lng, label: `${lat.toFixed(6)}, ${lng.toFixed(6)}` };
+    }
+  }
+  // Match Google Maps !3dLAT!4dLNG (exact pin) or @LAT,LNG or ?q=LAT,LNG
+  const patterns = [
+    /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,
+    /@(-?\d+\.\d+),(-?\d+\.\d+)/,
+    /[?&](?:q|ll)=(-?\d+\.\d+),(-?\d+\.\d+)/,
+  ];
+  for (const re of patterns) {
+    const m = trimmed.match(re);
+    if (m) {
+      const lat = Number(m[1]);
+      const lng = Number(m[2]);
+      if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        return { lat, lng, label: `Pinned from Google Maps (${lat.toFixed(5)}, ${lng.toFixed(5)})` };
       }
     }
-  } catch {
-    // Fall back to Nominatim below
   }
+  return null;
+}
 
-  // 2. Fallback to Nominatim with progressive query relaxation
-  const parts = queryText
-    .split(',')
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const candidates = [queryText];
-  if (parts.length > 1) {
-    candidates.push(parts.slice(-2).join(', '));
+const FILLER_PATTERN =
+  /\b(char\s*rasta|charrasta|circle|chokdi|chowk|cross\s*road|crossroad|cross|junction|square|sq|nr|near|opp|opposite)\b/gi;
+
+function buildSearchVariants(queryText) {
+  const cleaned = queryText
+    .replace(FILLER_PATTERN, ' ')
+    .replace(/[,]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const variants = [queryText.trim()];
+  if (cleaned && cleaned.toLowerCase() !== queryText.trim().toLowerCase()) {
+    variants.push(cleaned);
   }
+  return variants;
+}
 
-  for (const candidate of candidates) {
-    const nomRes = await fetch(
-      `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(candidate)}`,
-      { headers: { Accept: 'application/json' } }
+async function fetchArcgisSuggestions(q, biasLat, biasLng) {
+  try {
+    const locParam =
+      Number.isFinite(biasLat) && Number.isFinite(biasLng) ? `&location=${biasLng},${biasLat}` : '';
+    const res = await fetch(
+      `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest?f=json&text=${encodeURIComponent(
+        q
+      )}&maxSuggestions=6${locParam}`
     );
-    if (nomRes.ok) {
-      const list = await nomRes.json();
-      if (Array.isArray(list) && list.length > 0) {
-        return list.map((item) => ({
-          id: `nom-${item.place_id}`,
-          lat: Number(item.lat),
-          lng: Number(item.lon),
-          label: item.display_name,
-        }));
+    if (!res.ok) return [];
+    const data = await res.json();
+    const list = Array.isArray(data?.suggestions) ? data.suggestions : [];
+    return list.map((s, idx) => ({
+      id: `arcgis-${idx}-${s.magicKey?.slice(0, 16) || s.text}`,
+      label: s.text,
+      magicKey: s.magicKey,
+      source: 'arcgis',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function resolveArcgisCandidate(item) {
+  const res = await fetch(
+    `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&magicKey=${encodeURIComponent(
+      item.magicKey
+    )}&SingleLine=${encodeURIComponent(item.label)}`
+  );
+  if (!res.ok) return null;
+  const data = await res.json();
+  const cand = data?.candidates?.[0];
+  if (!cand?.location) return null;
+  return {
+    lat: Number(cand.location.y),
+    lng: Number(cand.location.x),
+    label: cand.address || item.label,
+  };
+}
+
+async function fetchPhotonResults(q, biasLat, biasLng) {
+  try {
+    const bias =
+      Number.isFinite(biasLat) && Number.isFinite(biasLng)
+        ? `&lat=${biasLat}&lon=${biasLng}`
+        : '';
+    const res = await fetch(
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5${bias}`
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const features = Array.isArray(data?.features) ? data.features : [];
+    return features.map((f, idx) => ({
+      id: `photon-${f.properties?.osm_id || idx}-${idx}`,
+      lat: f.geometry.coordinates[1],
+      lng: f.geometry.coordinates[0],
+      label: formatPhotonLabel(f.properties || {}) || q,
+      source: 'photon',
+    }));
+  } catch {
+    return [];
+  }
+}
+
+async function searchPlacesFuzzy(queryText, biasLat, biasLng) {
+  const direct = parseDirectCoordsOrGoogleUrl(queryText);
+  if (direct) {
+    return [{ id: 'direct-coords', ...direct, source: 'direct' }];
+  }
+
+  const variants = buildSearchVariants(queryText);
+  const primaryWord = (variants[variants.length - 1].split(/\s+/)[0] || '').toLowerCase();
+
+  const merged = [];
+  const seenLabels = new Set();
+
+  function addUnique(items) {
+    for (const item of items) {
+      const key = item.label.toLowerCase();
+      if (!seenLabels.has(key)) {
+        seenLabels.add(key);
+        merged.push(item);
       }
+    }
+  }
+
+  for (const variant of variants) {
+    const [arcList, phList] = await Promise.all([
+      fetchArcgisSuggestions(variant, biasLat, biasLng),
+      fetchPhotonResults(variant, biasLat, biasLng),
+    ]);
+    addUnique(arcList);
+    addUnique(phList);
+
+    const hasPrimaryMatch =
+      primaryWord.length >= 3 &&
+      merged.some((m) => m.label.toLowerCase().includes(primaryWord));
+    if (hasPrimaryMatch && merged.length >= 3) break;
+  }
+
+  if (primaryWord.length >= 3) {
+    merged.sort((a, b) => {
+      const aHit = a.label.toLowerCase().includes(primaryWord) ? 1 : 0;
+      const bHit = b.label.toLowerCase().includes(primaryWord) ? 1 : 0;
+      return bHit - aHit;
+    });
+  }
+
+  if (merged.length > 0) {
+    return merged.slice(0, 7);
+  }
+
+  for (const variant of [...variants].reverse()) {
+    try {
+      const nomRes = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(
+          variant
+        )}`,
+        { headers: { Accept: 'application/json' } }
+      );
+      if (nomRes.ok) {
+        const list = await nomRes.json();
+        if (Array.isArray(list) && list.length > 0) {
+          return list.map((item) => ({
+            id: `nom-${item.place_id}`,
+            lat: Number(item.lat),
+            lng: Number(item.lon),
+            label: item.display_name,
+            source: 'nominatim',
+          }));
+        }
+      }
+    } catch {
+      // ignore
     }
   }
 
@@ -508,12 +641,13 @@ export default function ShopMapPicker({
 
     const timer = setTimeout(async () => {
       try {
-        const list = await searchPlacesFuzzy(q);
+        const { lat, lng } = latestCoordsRef.current;
+        const list = await searchPlacesFuzzy(q, lat, lng);
         setResults(list);
       } catch {
         // Ignore silent typeahead failure
       }
-    }, 450);
+    }, 350);
 
     return () => clearTimeout(timer);
   }, [searchQuery]);
@@ -540,32 +674,55 @@ export default function ShopMapPicker({
     setSearching(true);
     setMapNotice('');
     try {
-      const list = await searchPlacesFuzzy(q);
+      const { lat, lng } = latestCoordsRef.current;
+      const list = await searchPlacesFuzzy(q, lat, lng);
       if (list.length === 0) {
         setResults([]);
-        setMapNotice('No matching place found. Try area/city name (e.g. "Katargam, Surat") or click on the map.');
+        setMapNotice(
+          'No matching place found. Try area + city (e.g. "Dabholi, Surat"), click on the map, or paste a Google Maps link.'
+        );
         return;
       }
       if (list.length === 1) {
-        selectPlace(list[0]);
+        await selectPlace(list[0]);
       } else {
         setResults(list);
       }
     } catch {
-      setMapNotice('Location search unavailable. Click or drag the pin directly on the map.');
+      setMapNotice('Location search unavailable. Click on the map or paste a Google Maps link.');
     } finally {
       setSearching(false);
     }
   }
 
-  function selectPlace(item) {
-    const lat = Number(Number(item.lat).toFixed(6));
-    const lng = Number(Number(item.lng).toFixed(6));
+  async function selectPlace(item) {
+    let lat = item.lat;
+    let lng = item.lng;
+    let label = item.label;
+
+    if (item.source === 'arcgis' && item.magicKey && (!Number.isFinite(lat) || !Number.isFinite(lng))) {
+      setSearching(true);
+      try {
+        const resolved = await resolveArcgisCandidate(item);
+        if (!resolved) {
+          setMapNotice('Could not resolve coordinates for that suggestion. Try another result.');
+          return;
+        }
+        lat = resolved.lat;
+        lng = resolved.lng;
+        label = resolved.label || label;
+      } finally {
+        setSearching(false);
+      }
+    }
+
+    const fixedLat = Number(Number(lat).toFixed(6));
+    const fixedLng = Number(Number(lng).toFixed(6));
     skipNextAutoSearchRef.current = true;
-    setSearchQuery(item.label);
-    onLocationChange?.(lat, lng);
-    if (item.label) {
-      onAddressFound?.(item.label);
+    setSearchQuery(label);
+    onLocationChange?.(fixedLat, fixedLng);
+    if (label && item.source !== 'direct') {
+      onAddressFound?.(label);
     }
     setResults([]);
     setMapNotice('');
@@ -626,7 +783,7 @@ export default function ShopMapPicker({
                     runSearch(searchQuery);
                   }
                 }}
-                placeholder="Search café area or city..."
+                placeholder="Search area, circle, or paste Google link..."
                 className="w-full min-w-0 bg-transparent text-xs font-medium text-[#111C16] placeholder:text-[#7D9186] focus:outline-none"
               />
               <button
