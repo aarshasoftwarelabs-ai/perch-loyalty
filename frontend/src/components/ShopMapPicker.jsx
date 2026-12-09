@@ -452,7 +452,7 @@ export default function ShopMapPicker({
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
   const [results, setResults] = useState([]);
-  const [mapNotice, setMapNotice] = useState('');
+  const [mapNotice, setMapNotice] = useState(null); // { type: 'info' | 'warning', text: string }
   const [mapError, setMapError] = useState('');
 
   useEffect(() => {
@@ -557,14 +557,14 @@ export default function ShopMapPicker({
 
         map.on('click', (e) => {
           updatePosition(e.lngLat.lat, e.lngLat.lng);
-          setMapNotice('');
+          setMapNotice(null);
           setResults([]);
         });
 
         marker.on('dragend', () => {
           const pos = marker.getLngLat();
           updatePosition(pos.lat, pos.lng);
-          setMapNotice('');
+          setMapNotice(null);
         });
 
         mapRef.current = map;
@@ -672,15 +672,16 @@ export default function ShopMapPicker({
     const q = queryText.trim();
     if (!q) return;
     setSearching(true);
-    setMapNotice('');
+    setMapNotice(null);
     try {
       const { lat, lng } = latestCoordsRef.current;
       const list = await searchPlacesFuzzy(q, lat, lng);
       if (list.length === 0) {
         setResults([]);
-        setMapNotice(
-          'No matching place found. Try area + city (e.g. "Dabholi, Surat"), click on the map, or paste a Google Maps link.'
-        );
+        setMapNotice({
+          type: 'warning',
+          text: 'No matching place found. Try area + city (e.g. "Dabholi, Surat"), click on the map, or paste a Google Maps link.',
+        });
         return;
       }
       if (list.length === 1) {
@@ -689,7 +690,10 @@ export default function ShopMapPicker({
         setResults(list);
       }
     } catch {
-      setMapNotice('Location search unavailable. Click on the map or paste a Google Maps link.');
+      setMapNotice({
+        type: 'warning',
+        text: 'Location search unavailable. Click on the map or paste a Google Maps link.',
+      });
     } finally {
       setSearching(false);
     }
@@ -705,7 +709,10 @@ export default function ShopMapPicker({
       try {
         const resolved = await resolveArcgisCandidate(item);
         if (!resolved) {
-          setMapNotice('Could not resolve coordinates for that suggestion. Try another result.');
+          setMapNotice({
+            type: 'warning',
+            text: 'Could not resolve coordinates for that suggestion. Try another result.',
+          });
           return;
         }
         lat = resolved.lat;
@@ -725,28 +732,85 @@ export default function ShopMapPicker({
       onAddressFound?.(label);
     }
     setResults([]);
-    setMapNotice('');
+    setMapNotice(null);
+  }
+
+  async function detectLocationViaIP() {
+    try {
+      const r1 = await fetch('https://ipwho.is/');
+      if (r1.ok) {
+        const d1 = await r1.json();
+        if (d1?.success && Number.isFinite(Number(d1.latitude)) && Number.isFinite(Number(d1.longitude))) {
+          return {
+            lat: Number(d1.latitude),
+            lng: Number(d1.longitude),
+            label: [d1.city, d1.region, d1.country].filter(Boolean).join(', '),
+          };
+        }
+      }
+    } catch {
+      // fall through to geojs backup
+    }
+    try {
+      const r2 = await fetch('https://get.geojs.io/v1/ip/geo.json');
+      if (r2.ok) {
+        const d2 = await r2.json();
+        if (Number.isFinite(Number(d2?.latitude)) && Number.isFinite(Number(d2?.longitude))) {
+          return {
+            lat: Number(d2.latitude),
+            lng: Number(d2.longitude),
+            label: [d2.city, d2.region, d2.country].filter(Boolean).join(', '),
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  async function fallbackToIpLocation() {
+    const ipLoc = await detectLocationViaIP();
+    if (ipLoc) {
+      const lat = Number(ipLoc.lat.toFixed(6));
+      const lng = Number(ipLoc.lng.toFixed(6));
+      onLocationChange?.(lat, lng);
+      if (ipLoc.label) {
+        onAddressFound?.(ipLoc.label);
+      }
+      setMapNotice({
+        type: 'info',
+        text: `Centered near ${ipLoc.label || 'your city'} — drag the pin to your exact shop.`,
+      });
+    } else {
+      setMapNotice({
+        type: 'warning',
+        text: 'Could not detect location automatically. Search your area above or click on the map.',
+      });
+    }
+    setLocating(false);
   }
 
   function handleDetectLocation() {
+    setLocating(true);
+    setMapNotice(null);
     if (!navigator.geolocation) {
-      setMapNotice('GPS not available on this device. Search your café location above.');
+      fallbackToIpLocation();
       return;
     }
-    setLocating(true);
-    setMapNotice('');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const lat = Number(pos.coords.latitude.toFixed(6));
         const lng = Number(pos.coords.longitude.toFixed(6));
         onLocationChange?.(lat, lng);
+        setMapNotice(null);
         setLocating(false);
       },
       () => {
-        setLocating(false);
-        setMapNotice('Location access is off on this PC. Search your area above or click on the map.');
+        // Desktop PCs / Electron often lack hardware GPS; seamlessly fall back to worldwide IP location.
+        fallbackToIpLocation();
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: 5000, maximumAge: 60000 }
     );
   }
 
@@ -920,8 +984,14 @@ export default function ShopMapPicker({
       </div>
 
       {mapNotice && (
-        <div className="text-xs font-medium text-[#92400E] bg-[#FEF3C7] border border-[#FDE68A] px-3 py-2 rounded-xl">
-          {mapNotice}
+        <div
+          className={`text-xs font-medium px-3 py-2 rounded-xl border ${
+            mapNotice.type === 'info'
+              ? 'text-[#143628] bg-[#E7F0EA] border-[#C6DBD0]'
+              : 'text-[#92400E] bg-[#FEF3C7] border-[#FDE68A]'
+          }`}
+        >
+          {mapNotice.text}
         </div>
       )}
     </div>
