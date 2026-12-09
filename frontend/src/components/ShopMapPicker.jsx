@@ -4,12 +4,12 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { Crosshair, Loader2, Minus, Plus, Search } from 'lucide-react';
 
 const STYLE_URLS = {
-  perchPrimary: 'https://tiles.openfreemap.org/styles/liberty',
-  perchFallback: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json',
-  dark: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+  liberty: 'https://tiles.openfreemap.org/styles/liberty',
+  voyagerFallback: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json',
+  darkFallback: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
 };
 
-const SATELLITE_STYLE = {
+const SATELLITE_HYBRID_STYLE = {
   version: 8,
   sources: {
     'esri-satellite': {
@@ -21,12 +21,27 @@ const SATELLITE_STYLE = {
       attribution: 'Tiles &copy; Esri',
       maxzoom: 19,
     },
+    'carto-hybrid-labels': {
+      type: 'raster',
+      tiles: [
+        'https://basemaps.cartocdn.com/rastertiles/dark_only_labels/{z}/{x}/{y}.png',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+    },
   },
   layers: [
     {
       id: 'esri-satellite-layer',
       type: 'raster',
       source: 'esri-satellite',
+      minzoom: 0,
+      maxzoom: 20,
+    },
+    {
+      id: 'satellite-labels-overlay',
+      type: 'raster',
+      source: 'carto-hybrid-labels',
       minzoom: 0,
       maxzoom: 20,
     },
@@ -92,40 +107,143 @@ function createMarkerElement() {
   return wrap;
 }
 
-function customizePerchStyle(styleJson) {
+function customizePerchStyle(styleJson, isDark) {
   if (!styleJson || !Array.isArray(styleJson.layers)) return styleJson;
   const cloned = JSON.parse(JSON.stringify(styleJson));
+
   for (const layer of cloned.layers) {
     const id = (layer.id || '').toLowerCase();
-    if (layer.type === 'background' && layer.paint) {
-      layer.paint['background-color'] = '#F3F6F3';
-    } else if (layer.type === 'fill' && layer.paint) {
-      if (id.includes('water')) {
-        layer.paint['fill-color'] = '#C9E2DC';
-      } else if (id.includes('park') || id.includes('grass') || id.includes('wood') || id.includes('green')) {
-        layer.paint['fill-color'] = '#D9EBDD';
-      } else if (id.includes('building')) {
-        layer.paint['fill-color'] = '#E2E9E3';
+
+    // Ensure POIs and street labels show up clearly at lower zooms too.
+    if (id.startsWith('poi_') && typeof layer.minzoom === 'number' && layer.minzoom > 14) {
+      layer.minzoom = 14;
+    }
+
+    if (isDark) {
+      if (layer.type === 'background' && layer.paint) {
+        layer.paint['background-color'] = '#0F1814';
+      } else if (layer.type === 'fill' && layer.paint) {
+        if (id.includes('water')) {
+          layer.paint['fill-color'] = '#122C26';
+        } else if (id.includes('park') || id.includes('grass') || id.includes('wood') || id.includes('green')) {
+          layer.paint['fill-color'] = '#162920';
+        } else if (id.includes('building')) {
+          layer.paint['fill-color'] = '#1B2822';
+        } else if (id.includes('landuse') || id.includes('residential') || id.includes('commercial')) {
+          layer.paint['fill-color'] = '#131E19';
+        }
+      } else if (layer.type === 'fill-extrusion' && layer.paint && id.includes('building')) {
+        layer.paint['fill-extrusion-color'] = '#203028';
+      } else if (layer.type === 'line' && layer.paint) {
+        if (id.includes('highway') || id.includes('road') || id.includes('street') || id.includes('path')) {
+          if (id.includes('casing')) {
+            layer.paint['line-color'] = '#111A16';
+          } else if (id.includes('motorway') || id.includes('trunk') || id.includes('primary')) {
+            layer.paint['line-color'] = '#3A5A4A';
+          } else {
+            layer.paint['line-color'] = '#283B32';
+          }
+        }
+      } else if (layer.type === 'symbol' && layer.paint) {
+        layer.paint['text-color'] = '#E4EFE9';
+        layer.paint['text-halo-color'] = '#0F1814';
+        layer.paint['text-halo-width'] = 1.5;
       }
-    } else if (layer.type === 'fill-extrusion' && layer.paint && id.includes('building')) {
-      layer.paint['fill-extrusion-color'] = '#DCE5DE';
+    } else {
+      if (layer.type === 'background' && layer.paint) {
+        layer.paint['background-color'] = '#F2F6F2';
+      } else if (layer.type === 'fill' && layer.paint) {
+        if (id.includes('water')) {
+          layer.paint['fill-color'] = '#CBE3DC';
+        } else if (id.includes('park') || id.includes('grass') || id.includes('wood') || id.includes('green')) {
+          layer.paint['fill-color'] = '#D7EADB';
+        } else if (id.includes('building')) {
+          layer.paint['fill-color'] = '#E0E8E2';
+        }
+      } else if (layer.type === 'fill-extrusion' && layer.paint && id.includes('building')) {
+        layer.paint['fill-extrusion-color'] = '#D8E2DB';
+      }
     }
   }
   return cloned;
 }
 
 async function resolveMapStyle(mode) {
-  if (mode === 'satellite') return SATELLITE_STYLE;
-  if (mode === 'dark') return STYLE_URLS.dark;
+  if (mode === 'satellite') return SATELLITE_HYBRID_STYLE;
 
   try {
-    const res = await fetch(STYLE_URLS.perchPrimary);
+    const res = await fetch(STYLE_URLS.liberty);
     if (!res.ok) throw new Error('Primary style unavailable');
     const json = await res.json();
-    return customizePerchStyle(json);
+    return customizePerchStyle(json, mode === 'dark');
   } catch {
-    return STYLE_URLS.perchFallback;
+    return mode === 'dark' ? STYLE_URLS.darkFallback : STYLE_URLS.voyagerFallback;
   }
+}
+
+function formatPhotonLabel(props) {
+  const parts = [
+    props.name,
+    props.street,
+    props.district || props.locality || props.county,
+    props.city,
+    props.state,
+    props.country,
+  ].filter(Boolean);
+  return [...new Set(parts)].join(', ');
+}
+
+async function searchPlacesFuzzy(queryText) {
+  // 1. Try Photon (typo-tolerant OpenStreetMap search)
+  try {
+    const photonRes = await fetch(
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(queryText)}&limit=6`
+    );
+    if (photonRes.ok) {
+      const data = await photonRes.json();
+      const features = Array.isArray(data?.features) ? data.features : [];
+      if (features.length > 0) {
+        return features.map((f, idx) => ({
+          id: `photon-${f.properties?.osm_id || idx}-${idx}`,
+          lat: f.geometry.coordinates[1],
+          lng: f.geometry.coordinates[0],
+          label: formatPhotonLabel(f.properties || {}) || queryText,
+        }));
+      }
+    }
+  } catch {
+    // Fall back to Nominatim below
+  }
+
+  // 2. Fallback to Nominatim with progressive query relaxation
+  const parts = queryText
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const candidates = [queryText];
+  if (parts.length > 1) {
+    candidates.push(parts.slice(-2).join(', '));
+  }
+
+  for (const candidate of candidates) {
+    const nomRes = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(candidate)}`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (nomRes.ok) {
+      const list = await nomRes.json();
+      if (Array.isArray(list) && list.length > 0) {
+        return list.map((item) => ({
+          id: `nom-${item.place_id}`,
+          lat: Number(item.lat),
+          lng: Number(item.lon),
+          label: item.display_name,
+        }));
+      }
+    }
+  }
+
+  return [];
 }
 
 export default function ShopMapPicker({
@@ -142,6 +260,7 @@ export default function ShopMapPicker({
   const onChangeRef = useRef(onLocationChange);
   const latestCoordsRef = useRef({ lat: latitude, lng: longitude, radius: radiusMeters });
   const mapModeRef = useRef('perch');
+  const skipNextAutoSearchRef = useRef(false);
 
   const [mapMode, setMapMode] = useState('perch'); // 'perch' | 'dark' | 'satellite'
   const [is3D, setIs3D] = useState(true);
@@ -317,6 +436,30 @@ export default function ShopMapPicker({
     }
   }, [latitude, longitude, radiusMeters]);
 
+  // Live typeahead autocomplete while typing
+  useEffect(() => {
+    if (skipNextAutoSearchRef.current) {
+      skipNextAutoSearchRef.current = false;
+      return undefined;
+    }
+    const q = searchQuery.trim();
+    if (q.length < 3) {
+      setResults([]);
+      return undefined;
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        const list = await searchPlacesFuzzy(q);
+        setResults(list);
+      } catch {
+        // Ignore silent typeahead failure
+      }
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
   async function switchMapMode(nextMode) {
     mapModeRef.current = nextMode;
     setMapMode(nextMode);
@@ -338,18 +481,17 @@ export default function ShopMapPicker({
     setSearching(true);
     setMapNotice('');
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`,
-        { headers: { Accept: 'application/json' } }
-      );
-      if (!res.ok) throw new Error('Search failed');
-      const list = await res.json();
-      if (!Array.isArray(list) || list.length === 0) {
+      const list = await searchPlacesFuzzy(q);
+      if (list.length === 0) {
         setResults([]);
-        setMapNotice('No matching place found. Try street or city name, or click on the map.');
+        setMapNotice('No matching place found. Try area/city name (e.g. "Katargam, Surat") or click on the map.');
         return;
       }
-      setResults(list);
+      if (list.length === 1) {
+        selectPlace(list[0]);
+      } else {
+        setResults(list);
+      }
     } catch {
       setMapNotice('Location search unavailable. Click or drag the pin directly on the map.');
     } finally {
@@ -359,10 +501,12 @@ export default function ShopMapPicker({
 
   function selectPlace(item) {
     const lat = Number(Number(item.lat).toFixed(6));
-    const lng = Number(Number(item.lon).toFixed(6));
+    const lng = Number(Number(item.lng).toFixed(6));
+    skipNextAutoSearchRef.current = true;
+    setSearchQuery(item.label);
     onLocationChange?.(lat, lng);
-    if (item.display_name) {
-      onAddressFound?.(item.display_name);
+    if (item.label) {
+      onAddressFound?.(item.label);
     }
     setResults([]);
     setMapNotice('');
@@ -433,12 +577,12 @@ export default function ShopMapPicker({
             <div className="rounded-2xl bg-white/95 backdrop-blur-md border border-[#D4DFD8] divide-y divide-[#EEF3EF] shadow-lg max-h-44 overflow-auto">
               {results.map((item) => (
                 <button
-                  key={item.place_id}
+                  key={item.id}
                   type="button"
                   onClick={() => selectPlace(item)}
                   className="w-full text-left px-3 py-2 text-[11px] font-medium text-[#111C16] hover:bg-[#E7F0EA] transition cursor-pointer"
                 >
-                  {item.display_name}
+                  {item.label}
                 </button>
               ))}
             </div>
