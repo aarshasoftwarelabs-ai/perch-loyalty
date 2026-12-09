@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Send, Users } from 'lucide-react';
-import { apiRequest } from '../api';
+import { Check, MessageCircle, Send, Users } from 'lucide-react';
+import { apiRequest, formatWhatsAppUrl, getPublicUrl } from '../api';
 import { PhoneLockScreenMockup } from '../components/PhoneMockup';
 
 export default function MessagesPage({ merchant }) {
   const [audienceCount, setAudienceCount] = useState(0);
+  const [whatsappRecipients, setWhatsappRecipients] = useState([]);
   const [messages, setMessages] = useState([]);
   const [body, setBody] = useState('Aaj 5 baje tak har coffee pe double stamp. Aa jaiye!');
   const [sending, setSending] = useState(false);
@@ -14,6 +15,7 @@ export default function MessagesPage({ merchant }) {
     apiRequest('/api/messages')
       .then((res) => {
         setAudienceCount(res.audience_count);
+        setWhatsappRecipients(res.whatsapp_recipients || []);
         setMessages(res.messages);
       })
       .catch(console.error);
@@ -92,6 +94,39 @@ export default function MessagesPage({ merchant }) {
               </div>
             </div>
           </form>
+
+          {/* Direct WhatsApp Offer Share */}
+          {whatsappRecipients.length > 0 && (
+            <div className="bg-white rounded-3xl border border-[#E2EAE4] p-6 shadow-sm space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-extrabold uppercase tracking-wider text-[#5E7066]">
+                  Send Offer on WhatsApp
+                </h2>
+                <span className="text-xs font-bold text-emerald-700">
+                  {whatsappRecipients.length} mobile contacts
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {whatsappRecipients.map((c) => (
+                  <a
+                    key={c.id}
+                    href={formatWhatsAppUrl(
+                      c.phone,
+                      `Hi ${c.name}! ${merchant?.business_name || 'BitePass'}: ${body.trim()} — View pass: ${getPublicUrl(
+                        `/pass/${c.pass_token}`
+                      )}`
+                    )}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    {c.name}
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Sent History */}
           <div className="bg-white rounded-3xl border border-[#E2EAE4] p-6 shadow-sm">

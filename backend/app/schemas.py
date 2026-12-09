@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 
 class MerchantRegister(BaseModel):
@@ -20,10 +20,23 @@ class MerchantOut(BaseModel):
     business_name: str
     slug: str
     logo_url: Optional[str] = None
+    is_super_admin: bool = False
+    plan_name: str = "trial"
+    subscription_status: str = "active"
+    trial_ends_at: Optional[datetime] = None
+    subscription_active: bool = True
+    days_remaining: Optional[int] = None
     created_at: datetime
 
     class Config:
         from_attributes = True
+
+
+class AdminMerchantUpdate(BaseModel):
+    plan_name: Optional[str] = Field(default=None, pattern="^(trial|starter|pro)$")
+    subscription_status: Optional[str] = Field(default=None, pattern="^(active|suspended)$")
+    extend_days: Optional[int] = Field(default=None, ge=1, le=3650)
+    notes: Optional[str] = Field(default=None, max_length=255)
 
 
 class TokenOut(BaseModel):
@@ -82,14 +95,24 @@ class PublicJoinInfo(BaseModel):
 
 class PublicJoinRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
-    email: EmailStr
+    phone: Optional[str] = Field(default=None, max_length=25)
+    email: Optional[EmailStr] = None
     marketing_opt_in: bool = True
+
+    @model_validator(mode="after")
+    def require_phone_or_email(self):
+        has_phone = bool((self.phone or "").strip())
+        has_email = bool((self.email or "").strip())
+        if not has_phone and not has_email:
+            raise ValueError("Please enter a mobile number or email address")
+        return self
 
 
 class CustomerOut(BaseModel):
     id: int
     name: str
-    email: str
+    phone: Optional[str] = None
+    email: Optional[str] = None
     marketing_opt_in: bool
     pass_token: str
     stamps_count: int

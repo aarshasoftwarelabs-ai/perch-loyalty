@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { ExternalLink, Search, Users } from 'lucide-react';
-import { apiRequest, getPublicUrl } from '../api';
+import { ExternalLink, MessageCircle, Search, Users } from 'lucide-react';
+import { apiRequest, formatWhatsAppUrl, getPublicUrl } from '../api';
 
 export default function CustomersPage() {
   const [customers, setCustomers] = useState([]);
@@ -34,7 +34,7 @@ export default function CustomersPage() {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search name or email..."
+            placeholder="Search name, phone, or email..."
             className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#D4DFD8] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#143628]"
           />
         </div>
@@ -66,7 +66,9 @@ export default function CustomersPage() {
                   <tr key={c.id} className="hover:bg-[#FAFBF9]">
                     <td className="py-3.5 px-5">
                       <div className="font-bold text-[#111C16]">{c.name}</div>
-                      <div className="text-xs text-[#6B8074]">{c.email}</div>
+                      <div className="text-xs text-[#6B8074]">
+                        {[c.phone, c.email].filter(Boolean).join(' · ') || '—'}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 font-bold text-[#143628]">{c.stamps_count}</td>
                     <td className="py-3.5 px-4 font-semibold">{c.points_balance}</td>
@@ -77,14 +79,31 @@ export default function CustomersPage() {
                     </td>
                     <td className="py-3.5 px-4 font-semibold">{c.rewards_redeemed}</td>
                     <td className="py-3.5 px-5 text-right">
-                      <a
-                        href={getPublicUrl(`/pass/${c.pass_token}`)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-bold text-[#143628] hover:underline"
-                      >
-                        View Pass <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
+                      <div className="inline-flex items-center justify-end gap-3">
+                        {c.phone && (
+                          <a
+                            href={formatWhatsAppUrl(
+                              c.phone,
+                              `Hi ${c.name}! Your BitePass loyalty card currently has ${c.stamps_count} stamps (${c.points_balance} pts). View your pass: ${getPublicUrl(
+                                `/pass/${c.pass_token}`
+                              )}`
+                            )}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:underline"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                          </a>
+                        )}
+                        <a
+                          href={getPublicUrl(`/pass/${c.pass_token}`)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-bold text-[#143628] hover:underline"
+                        >
+                          View Pass <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
                     </td>
                   </tr>
                 ))}

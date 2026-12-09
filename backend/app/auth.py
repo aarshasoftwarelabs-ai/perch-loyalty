@@ -1,5 +1,6 @@
 import os
 from datetime import datetime, timedelta, timezone
+from typing import Optional, Tuple
 import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -14,6 +15,30 @@ ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = 7
 
 security = HTTPBearer(auto_error=False)
+
+
+def ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def compute_subscription_state(merchant: Merchant) -> Tuple[bool, Optional[int]]:
+    if merchant.is_super_admin or merchant.email == "demo@nexuscafe.com":
+        return True, None
+    if merchant.subscription_status == "suspended":
+        return False, 0
+    if merchant.trial_ends_at is not None:
+        now = datetime.now(timezone.utc)
+        end = ensure_utc(merchant.trial_ends_at)
+        seconds_left = (end - now).total_seconds()
+        if seconds_left <= 0:
+            return False, 0
+        days_left = max(1, int((seconds_left + 86399) // 86400))
+        return True, days_left
+    return True, None
 
 
 def hash_password(password: str) -> str:
@@ -53,5 +78,24 @@ def get_current_merchant(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Merchant not found",
+        )
+    return merchant
+
+
+def get_active_merchant(merchant: Merchant = Depends(get_current_merchant)) -> Merchant:
+    is_active, _ = compute_subscription_state(merchant)
+    if not is_active:
+        raise HTTPException(
+            status_code=402,
+            detail="Your BitePass trial or subscription has expired. Contact BitePass support to renew.",
+        )
+    return merchant
+
+
+def get_super_admin(merchant: Merchant = Depends(get_current_merchant)) -> Merchant:
+    if not merchant.is_super_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin access required",
         )
     return merchant

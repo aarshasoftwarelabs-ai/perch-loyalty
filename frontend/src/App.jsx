@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { BrowserRouter, HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { apiRequest, clearToken, getToken, warmUpBackend } from './api';
 import DashboardLayout from './components/DashboardLayout';
+import AdminPage from './pages/AdminPage';
 import AuthPage from './pages/AuthPage';
 import CardsPage from './pages/CardsPage';
 import CustomersPage from './pages/CustomersPage';
@@ -79,6 +80,7 @@ export default function App() {
           <Route path="messages" element={<MessagesPage merchant={merchant} />} />
           <Route path="shops" element={<ShopsPage merchant={merchant} />} />
           <Route path="reports" element={<ReportsPage />} />
+          <Route path="admin" element={<AdminPage merchant={merchant} />} />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />

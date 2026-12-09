@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import os
 import random
 import uuid
 from sqlalchemy.orm import Session
@@ -19,6 +20,8 @@ def seed_demo_merchant(db: Session) -> None:
         business_name="Nexus Café",
         slug="nexus-cafe",
         logo_url=None,
+        plan_name="pro",
+        subscription_status="active",
     )
     db.add(merchant)
     db.flush()
@@ -50,20 +53,21 @@ def seed_demo_merchant(db: Session) -> None:
     db.add(shop)
 
     sample_customers = [
-        ("Aisha K.", "aisha.k@gmail.com", 3, 279, 6, "Silver", 0, 0, "aisha-nexus-demo-001"),
-        ("Rohan Patel", "rohan.p@gmail.com", 8, 420, 14, "Gold", 1, 1, "rohan-nexus-demo-002"),
-        ("Meera Shah", "meera.s@gmail.com", 5, 310, 8, "Silver", 1, 0, "meera-nexus-demo-003"),
-        ("Kabir Mehta", "kabir.m@gmail.com", 2, 120, 2, "Bronze", 0, 0, "kabir-nexus-demo-004"),
-        ("Zoya Khan", "zoya.k@gmail.com", 9, 460, 16, "Gold", 2, 1, "zoya-nexus-demo-005"),
-        ("Devansh Joshi", "devansh.j@gmail.com", 6, 320, 9, "Silver", 1, 1, "devansh-nexus-demo-006"),
+        ("Aisha K.", "9876501001", "aisha.k@gmail.com", 3, 279, 6, "Silver", 0, 0, "aisha-nexus-demo-001"),
+        ("Rohan Patel", "9876501002", "rohan.p@gmail.com", 8, 420, 14, "Gold", 1, 1, "rohan-nexus-demo-002"),
+        ("Meera Shah", "9876501003", "meera.s@gmail.com", 5, 310, 8, "Silver", 1, 0, "meera-nexus-demo-003"),
+        ("Kabir Mehta", "9876501004", "kabir.m@gmail.com", 2, 120, 2, "Bronze", 0, 0, "kabir-nexus-demo-004"),
+        ("Zoya Khan", "9876501005", "zoya.k@gmail.com", 9, 460, 16, "Gold", 2, 1, "zoya-nexus-demo-005"),
+        ("Devansh Joshi", "9876501006", "devansh.j@gmail.com", 6, 320, 9, "Silver", 1, 1, "devansh-nexus-demo-006"),
     ]
 
     created_customers = []
-    for idx, (name, email, stamps, pts, visits, tier, earned, redeemed, token) in enumerate(sample_customers):
+    for idx, (name, phone, email, stamps, pts, visits, tier, earned, redeemed, token) in enumerate(sample_customers):
         c = Customer(
             merchant_id=merchant.id,
             card_id=card.id,
             name=name,
+            phone=phone,
             email=email,
             marketing_opt_in=True,
             pass_token=token,
@@ -154,3 +158,41 @@ def create_default_merchant_assets(db: Session, merchant: Merchant) -> LoyaltyCa
     db.commit()
     db.refresh(card)
     return card
+
+
+def seed_super_admin(db: Session) -> None:
+    admin_email = os.environ.get("BITEPASS_ADMIN_EMAIL", "admin@bitepass.app").strip().lower()
+    admin_password = os.environ.get("BITEPASS_ADMIN_PASSWORD", "bitepassadmin123")
+    extra_admins = [
+        e.strip().lower()
+        for e in os.environ.get("BITEPASS_ADMIN_EMAILS", "").split(",")
+        if e.strip()
+    ]
+
+    if admin_email:
+        admin = db.query(Merchant).filter(Merchant.email == admin_email).first()
+        if not admin:
+            admin = Merchant(
+                email=admin_email,
+                password_hash=hash_password(admin_password),
+                business_name="BitePass HQ",
+                slug="bitepass-hq",
+                is_super_admin=True,
+                plan_name="pro",
+                subscription_status="active",
+            )
+            db.add(admin)
+            db.flush()
+            create_default_merchant_assets(db, admin)
+        elif not admin.is_super_admin or admin.subscription_status != "active":
+            admin.is_super_admin = True
+            admin.plan_name = "pro"
+            admin.subscription_status = "active"
+            db.commit()
+
+    for extra_email in extra_admins:
+        m = db.query(Merchant).filter(Merchant.email == extra_email).first()
+        if m and not m.is_super_admin:
+            m.is_super_admin = True
+            m.subscription_status = "active"
+            db.commit()

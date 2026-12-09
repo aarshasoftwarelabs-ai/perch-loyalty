@@ -17,6 +17,11 @@ class Merchant(Base):
     business_name = Column(String(255), nullable=False)
     slug = Column(String(120), unique=True, index=True, nullable=False)
     logo_url = Column(Text, nullable=True)
+    is_super_admin = Column(Boolean, default=False, nullable=False)
+    plan_name = Column(String(40), default="trial", nullable=False)  # trial | starter | pro
+    subscription_status = Column(String(20), default="active", nullable=False)  # active | suspended
+    trial_ends_at = Column(DateTime, nullable=True)
+    notes = Column(String(255), nullable=True)
     created_at = Column(DateTime, default=utcnow)
 
     cards = relationship("LoyaltyCard", back_populates="merchant", cascade="all, delete-orphan")
@@ -58,7 +63,8 @@ class Customer(Base):
     merchant_id = Column(Integer, ForeignKey("merchants.id"), nullable=False, index=True)
     card_id = Column(Integer, ForeignKey("loyalty_cards.id"), nullable=False, index=True)
     name = Column(String(120), nullable=False)
-    email = Column(String(255), nullable=False, index=True)
+    phone = Column(String(30), nullable=True, index=True)
+    email = Column(String(255), nullable=True, index=True)
     marketing_opt_in = Column(Boolean, default=True, nullable=False)
     pass_token = Column(String(64), unique=True, index=True, nullable=False)
     stamps_count = Column(Integer, default=0, nullable=False)

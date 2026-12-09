@@ -9,6 +9,7 @@ export default function PublicJoinPage() {
   const navigate = useNavigate();
   const [info, setInfo] = useState(null);
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [optIn, setOptIn] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -29,7 +30,8 @@ export default function PublicJoinPage() {
         method: 'POST',
         body: JSON.stringify({
           name,
-          email,
+          phone,
+          email: email.trim() ? email.trim() : null,
           marketing_opt_in: optIn,
         }),
       });
@@ -104,11 +106,24 @@ export default function PublicJoinPage() {
 
           <div>
             <label className="block text-[10px] font-extrabold uppercase tracking-wider text-[#5E7066] mb-1">
-              EMAIL
+              MOBILE / WHATSAPP NUMBER
+            </label>
+            <input
+              type="tel"
+              required
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="98765 43210"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#D4DFD8] bg-[#FAFBF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#143628]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[10px] font-extrabold uppercase tracking-wider text-[#5E7066] mb-1">
+              EMAIL (OPTIONAL)
             </label>
             <input
               type="email"
-              required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="aisha.k@gmail.com"
@@ -123,7 +138,7 @@ export default function PublicJoinPage() {
               onChange={(e) => setOptIn(e.target.checked)}
               className="w-4 h-4 rounded accent-[#143628]"
             />
-            Offers aur updates bhejein
+            WhatsApp offers aur stamp updates bhejein
           </label>
 
           <button

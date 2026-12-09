@@ -22,6 +22,14 @@ export function resolveAssetUrl(url) {
   return url;
 }
 
+export function formatWhatsAppUrl(phone, text = '') {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  const full = digits.length === 10 ? `91${digits}` : digits;
+  const query = text ? `?text=${encodeURIComponent(text)}` : '';
+  return `https://wa.me/${full}${query}`;
+}
+
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY);
 }

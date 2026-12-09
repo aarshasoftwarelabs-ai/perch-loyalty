@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
-import { AlertCircle, Camera, CameraOff, CheckCircle2, Gift, Search, Stamp } from 'lucide-react';
-import { apiRequest, getPublicUrl } from '../api';
+import { AlertCircle, Camera, CameraOff, CheckCircle2, Gift, MessageCircle, Search, Stamp } from 'lucide-react';
+import { apiRequest, formatWhatsAppUrl, getPublicUrl } from '../api';
 import LoyaltyCardPreview from '../components/LoyaltyCardPreview';
 import { PhoneWalletMockup } from '../components/PhoneMockup';
 
@@ -204,7 +204,7 @@ export default function ScanPage({ merchant }) {
                   type="text"
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
-                  placeholder="Paste pass token or customer email..."
+                  placeholder="Paste pass token, mobile number, or email..."
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#D4DFD8] bg-[#FAFBF9] text-sm focus:outline-none focus:ring-2 focus:ring-[#143628]"
                 />
               </div>
@@ -281,14 +281,31 @@ export default function ScanPage({ merchant }) {
                   </div>
                 </div>
 
-                <a
-                  href={getPublicUrl(`/pass/${selected.pass_token}`)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-xs font-bold text-[#143628] hover:underline"
-                >
-                  Open Live Pass ↗
-                </a>
+                <div className="flex items-center gap-3">
+                  {selected.phone && (
+                    <a
+                      href={formatWhatsAppUrl(
+                        selected.phone,
+                        `Hi ${selected.name}! Thanks for visiting ${merchant?.business_name || 'us'}. Your updated BitePass card: ${getPublicUrl(
+                          `/pass/${selected.pass_token}`
+                        )}`
+                      )}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:underline"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                    </a>
+                  )}
+                  <a
+                    href={getPublicUrl(`/pass/${selected.pass_token}`)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs font-bold text-[#143628] hover:underline"
+                  >
+                    Open Live Pass ↗
+                  </a>
+                </div>
               </div>
 
               <div className="flex flex-wrap gap-3 pt-1">

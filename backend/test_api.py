@@ -95,6 +95,49 @@ def run_tests():
         )
         assert r.status_code == 200, r.text
 
+        # 9. Phone-only customer join & lookup by phone number
+        r = c.post(
+            f"/api/public/join/{join_code}",
+            json={"name": "Raju Bhai", "phone": "9898012345", "marketing_opt_in": True},
+        )
+        assert r.status_code == 200, r.text
+        phone_token = r.json()["pass_token"]
+        assert r.json()["customer"]["phone"] == "9898012345"
+
+        r = c.get("/api/scan/lookup?token=9898012345", headers=headers)
+        assert r.status_code == 200 and r.json()["customer"]["pass_token"] == phone_token, r.text
+
+        # 10. Super Admin: list shops, lock shop -> 402, unlock + extend -> 200
+        r = c.post("/api/auth/login", json={"email": "admin@bitepass.app", "password": "bitepassadmin123"})
+        assert r.status_code == 200, r.text
+        admin_headers = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+        r = c.get("/api/admin/merchants", headers=admin_headers)
+        assert r.status_code == 200, r.text
+        chai_row = next(m for m in r.json()["merchants"] if m["email"] == new_email)
+
+        r = c.put(
+            f"/api/admin/merchants/{chai_row['id']}",
+            headers=admin_headers,
+            json={"subscription_status": "suspended"},
+        )
+        assert r.status_code == 200 and not r.json()["subscription_active"], r.text
+
+        # Locked merchant must receive 402 on stamp
+        r = c.post("/api/scan/stamp", headers=headers, json={"pass_token": phone_token})
+        assert r.status_code == 402, f"Expected 402 lock, got {r.status_code}: {r.text}"
+
+        # Reactivate + extend 30 days Pro
+        r = c.put(
+            f"/api/admin/merchants/{chai_row['id']}",
+            headers=admin_headers,
+            json={"plan_name": "pro", "extend_days": 30, "subscription_status": "active"},
+        )
+        assert r.status_code == 200 and r.json()["subscription_active"], r.text
+
+        r = c.post("/api/scan/stamp", headers=headers, json={"pass_token": phone_token})
+        assert r.status_code == 200, r.text
+
         print("ALL API INTEGRATION TESTS PASSED!")
 
 

@@ -15,10 +15,19 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .auth import create_access_token, get_current_merchant, hash_password, verify_password
-from .database import Base, IS_SQLITE, SessionLocal, UPLOAD_DIR, engine, get_db
+from .auth import (
+    compute_subscription_state,
+    create_access_token,
+    get_active_merchant,
+    get_current_merchant,
+    get_super_admin,
+    hash_password,
+    verify_password,
+)
+from .database import Base, IS_SQLITE, SessionLocal, UPLOAD_DIR, engine, get_db, run_safe_migrations
 from .models import Customer, LoyaltyCard, Merchant, Message, Shop, Transaction
 from .schemas import (
+    AdminMerchantUpdate,
     CardOut,
     CardUpdate,
     CustomerOut,
@@ -34,10 +43,11 @@ from .schemas import (
     ShopUpdate,
     TokenOut,
 )
-from .seed import create_default_merchant_assets, seed_demo_merchant
+from .seed import create_default_merchant_assets, seed_demo_merchant, seed_super_admin
 from .wallet_stubs import build_apple_wallet_stub, build_google_wallet_stub
 
 Base.metadata.create_all(bind=engine)
+run_safe_migrations()
 
 app = FastAPI(title="BitePass Loyalty SaaS API", version="1.0.0")
 
@@ -69,8 +79,26 @@ def on_startup():
     db = SessionLocal()
     try:
         seed_demo_merchant(db)
+        seed_super_admin(db)
     finally:
         db.close()
+
+
+def serialize_merchant(merchant: Merchant) -> MerchantOut:
+    is_active, days_left = compute_subscription_state(merchant)
+    out = MerchantOut.model_validate(merchant)
+    out.subscription_active = is_active
+    out.days_remaining = days_left
+    return out
+
+
+def normalize_phone(raw: Optional[str]) -> Optional[str]:
+    if not raw or not raw.strip():
+        return None
+    digits = re.sub(r"\D", "", raw)
+    if len(digits) < 7 or len(digits) > 15:
+        raise HTTPException(status_code=400, detail="Please enter a valid mobile number (7-15 digits)")
+    return digits
 
 
 def slugify(text: str) -> str:
@@ -113,11 +141,21 @@ def register(payload: MerchantRegister, db: Session = Depends(get_db)):
         slug = f"{base_slug}-{counter}"
         counter += 1
 
+    admin_emails = {
+        e.strip().lower()
+        for e in os.environ.get("BITEPASS_ADMIN_EMAILS", "").split(",")
+        if e.strip()
+    }
+    now = datetime.now(timezone.utc)
     merchant = Merchant(
         email=payload.email.lower(),
         password_hash=hash_password(payload.password),
         business_name=payload.business_name.strip(),
         slug=slug,
+        is_super_admin=payload.email.lower() in admin_emails,
+        plan_name="pro" if payload.email.lower() in admin_emails else "trial",
+        subscription_status="active",
+        trial_ends_at=None if payload.email.lower() in admin_emails else now + timedelta(days=14),
     )
     db.add(merchant)
     db.flush()
@@ -126,7 +164,7 @@ def register(payload: MerchantRegister, db: Session = Depends(get_db)):
     db.refresh(merchant)
 
     token = create_access_token(merchant.id)
-    return TokenOut(access_token=token, merchant=MerchantOut.model_validate(merchant))
+    return TokenOut(access_token=token, merchant=serialize_merchant(merchant))
 
 
 @app.post("/api/auth/login", response_model=TokenOut)
@@ -136,12 +174,12 @@ def login(payload: MerchantLogin, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     token = create_access_token(merchant.id)
-    return TokenOut(access_token=token, merchant=MerchantOut.model_validate(merchant))
+    return TokenOut(access_token=token, merchant=serialize_merchant(merchant))
 
 
 @app.get("/api/auth/me", response_model=MerchantOut)
 def get_me(merchant: Merchant = Depends(get_current_merchant)):
-    return MerchantOut.model_validate(merchant)
+    return serialize_merchant(merchant)
 
 
 # ─── Dashboard Home ─────────────────────────────────────────────────────────────
@@ -172,7 +210,7 @@ def dashboard_home(
         .all()
     )
     return {
-        "merchant": MerchantOut.model_validate(merchant),
+        "merchant": serialize_merchant(merchant),
         "card": CardOut.model_validate(card) if card else None,
         "stats": {
             "total_customers": total_customers,
@@ -209,7 +247,7 @@ def get_current_card(
 @app.put("/api/cards/current", response_model=CardOut)
 def update_current_card(
     payload: CardUpdate,
-    merchant: Merchant = Depends(get_current_merchant),
+    merchant: Merchant = Depends(get_active_merchant),
     db: Session = Depends(get_db),
 ):
     card = db.query(LoyaltyCard).filter(LoyaltyCard.merchant_id == merchant.id).first()
@@ -236,7 +274,7 @@ def update_current_card(
 @app.post("/api/upload-logo")
 async def upload_logo(
     file: UploadFile = File(...),
-    merchant: Merchant = Depends(get_current_merchant),
+    merchant: Merchant = Depends(get_active_merchant),
     db: Session = Depends(get_db),
 ):
     ext = (file.filename or "logo.png").split(".")[-1].lower()
@@ -307,16 +345,41 @@ def join_loyalty_card(
     if not card:
         raise HTTPException(status_code=404, detail="Loyalty card not found")
 
-    existing = (
-        db.query(Customer)
-        .filter(
-            Customer.card_id == card.id,
-            Customer.email == payload.email.lower(),
+    merchant = db.query(Merchant).filter(Merchant.id == card.merchant_id).first()
+    if merchant:
+        is_active, _ = compute_subscription_state(merchant)
+        if not is_active:
+            raise HTTPException(status_code=403, detail="This shop's loyalty card is currently paused")
+
+    clean_phone = normalize_phone(payload.phone)
+    clean_email = payload.email.lower().strip() if payload.email else None
+
+    existing = None
+    if clean_phone:
+        tail = clean_phone[-10:]
+        existing = (
+            db.query(Customer)
+            .filter(
+                Customer.card_id == card.id,
+                (Customer.phone == clean_phone) | (Customer.phone.endswith(tail)),
+            )
+            .first()
         )
-        .first()
-    )
+    if not existing and clean_email:
+        existing = (
+            db.query(Customer)
+            .filter(
+                Customer.card_id == card.id,
+                Customer.email == clean_email,
+            )
+            .first()
+        )
     if existing:
         existing.name = payload.name.strip()
+        if clean_phone:
+            existing.phone = clean_phone
+        if clean_email:
+            existing.email = clean_email
         existing.marketing_opt_in = payload.marketing_opt_in
         db.commit()
         db.refresh(existing)
@@ -326,7 +389,8 @@ def join_loyalty_card(
         merchant_id=card.merchant_id,
         card_id=card.id,
         name=payload.name.strip(),
-        email=payload.email.lower(),
+        phone=clean_phone,
+        email=clean_email,
         marketing_opt_in=payload.marketing_opt_in,
         pass_token=uuid.uuid4().hex[:16],
         stamps_count=0,
@@ -404,12 +468,22 @@ def resolve_customer_for_merchant(token_or_url: str, merchant_id: int, db: Sessi
     if "/pass/" in clean:
         clean = clean.split("/pass/")[-1].split("?")[0].strip("/")
 
+    digits = re.sub(r"\D", "", clean)
+    filters = [
+        (Customer.pass_token == clean),
+        (Customer.email == clean.lower()),
+    ]
+    if len(digits) >= 7:
+        filters.append(Customer.phone == digits)
+        filters.append(Customer.phone.endswith(digits[-10:]))
+
+    combined = filters[0]
+    for f in filters[1:]:
+        combined = combined | f
+
     customer = (
         db.query(Customer)
-        .filter(
-            Customer.merchant_id == merchant_id,
-            (Customer.pass_token == clean) | (Customer.email == clean.lower()),
-        )
+        .filter(Customer.merchant_id == merchant_id, combined)
         .first()
     )
     if not customer:
@@ -434,7 +508,7 @@ def scan_lookup(
 @app.post("/api/scan/stamp")
 def scan_stamp(
     payload: ScanActionRequest,
-    merchant: Merchant = Depends(get_current_merchant),
+    merchant: Merchant = Depends(get_active_merchant),
     db: Session = Depends(get_db),
 ):
     customer = resolve_customer_for_merchant(payload.pass_token, merchant.id, db)
@@ -498,7 +572,7 @@ def scan_stamp(
 @app.post("/api/scan/redeem")
 def scan_redeem(
     payload: ScanActionRequest,
-    merchant: Merchant = Depends(get_current_merchant),
+    merchant: Merchant = Depends(get_active_merchant),
     db: Session = Depends(get_db),
 ):
     customer = resolve_customer_for_merchant(payload.pass_token, merchant.id, db)
@@ -549,7 +623,11 @@ def list_customers(
     query = db.query(Customer).filter(Customer.merchant_id == merchant.id)
     if q.strip():
         like = f"%{q.strip()}%"
-        query = query.filter((Customer.name.ilike(like)) | (Customer.email.ilike(like)))
+        query = query.filter(
+            (Customer.name.ilike(like))
+            | (Customer.email.ilike(like))
+            | (Customer.phone.ilike(like))
+        )
     customers = query.order_by(Customer.created_at.desc()).all()
     return [CustomerOut.model_validate(c) for c in customers]
 
@@ -561,10 +639,11 @@ def list_messages(
     merchant: Merchant = Depends(get_current_merchant),
     db: Session = Depends(get_db),
 ):
-    cardholders_count = (
+    opt_in_customers = (
         db.query(Customer)
         .filter(Customer.merchant_id == merchant.id, Customer.marketing_opt_in.is_(True))
-        .count()
+        .order_by(Customer.created_at.desc())
+        .all()
     )
     msgs = (
         db.query(Message)
@@ -573,7 +652,17 @@ def list_messages(
         .all()
     )
     return {
-        "audience_count": cardholders_count,
+        "audience_count": len(opt_in_customers),
+        "whatsapp_recipients": [
+            {
+                "id": c.id,
+                "name": c.name,
+                "phone": c.phone,
+                "pass_token": c.pass_token,
+            }
+            for c in opt_in_customers
+            if c.phone
+        ],
         "messages": [MessageOut.model_validate(m) for m in msgs],
     }
 
@@ -581,7 +670,7 @@ def list_messages(
 @app.post("/api/messages", response_model=MessageOut)
 def send_message(
     payload: MessageCreate,
-    merchant: Merchant = Depends(get_current_merchant),
+    merchant: Merchant = Depends(get_active_merchant),
     db: Session = Depends(get_db),
 ):
     recipients = (
@@ -630,7 +719,7 @@ def get_current_shop(
 @app.put("/api/shops/current", response_model=ShopOut)
 def update_current_shop(
     payload: ShopUpdate,
-    merchant: Merchant = Depends(get_current_merchant),
+    merchant: Merchant = Depends(get_active_merchant),
     db: Session = Depends(get_db),
 ):
     shop = db.query(Shop).filter(Shop.merchant_id == merchant.id).first()
@@ -759,4 +848,109 @@ def get_reports(
             {"label": f"W{i + 1}", "visits": weekly[i], "is_current": i == 11}
             for i in range(12)
         ],
+    }
+
+
+# ─── Super Admin (Platform Owner Controls) ───────────────────────────────────────
+
+@app.get("/api/admin/merchants")
+def admin_list_merchants(
+    _admin: Merchant = Depends(get_super_admin),
+    db: Session = Depends(get_db),
+):
+    merchants = db.query(Merchant).order_by(Merchant.created_at.desc()).all()
+
+    customer_counts = dict(
+        db.query(Customer.merchant_id, func.count(Customer.id))
+        .group_by(Customer.merchant_id)
+        .all()
+    )
+    stamp_counts = dict(
+        db.query(Transaction.merchant_id, func.coalesce(func.sum(Transaction.delta), 0))
+        .filter(Transaction.type.in_(["stamp", "tier_upgrade"]))
+        .group_by(Transaction.merchant_id)
+        .all()
+    )
+
+    items = []
+    active_paid = 0
+    on_trial = 0
+    locked_count = 0
+
+    for m in merchants:
+        is_active, days_left = compute_subscription_state(m)
+        if not m.is_super_admin and m.email != "demo@nexuscafe.com":
+            if not is_active:
+                locked_count += 1
+            elif m.plan_name == "trial":
+                on_trial += 1
+            else:
+                active_paid += 1
+
+        items.append(
+            {
+                "id": m.id,
+                "business_name": m.business_name,
+                "email": m.email,
+                "slug": m.slug,
+                "is_super_admin": m.is_super_admin,
+                "plan_name": m.plan_name,
+                "subscription_status": m.subscription_status,
+                "trial_ends_at": m.trial_ends_at,
+                "subscription_active": is_active,
+                "days_remaining": days_left,
+                "notes": m.notes or "",
+                "customers_count": int(customer_counts.get(m.id, 0)),
+                "stamps_count": int(stamp_counts.get(m.id, 0) or 0),
+                "created_at": m.created_at,
+            }
+        )
+
+    return {
+        "summary": {
+            "total_shops": len(merchants),
+            "active_paid": active_paid,
+            "on_trial": on_trial,
+            "locked": locked_count,
+            "total_customers": sum(customer_counts.values()),
+        },
+        "merchants": items,
+    }
+
+
+@app.put("/api/admin/merchants/{merchant_id}")
+def admin_update_merchant(
+    merchant_id: int,
+    payload: AdminMerchantUpdate,
+    _admin: Merchant = Depends(get_super_admin),
+    db: Session = Depends(get_db),
+):
+    target = db.query(Merchant).filter(Merchant.id == merchant_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Merchant not found")
+
+    if payload.plan_name is not None:
+        target.plan_name = payload.plan_name
+    if payload.subscription_status is not None:
+        target.subscription_status = payload.subscription_status
+    if payload.notes is not None:
+        target.notes = payload.notes.strip()
+    if payload.extend_days is not None:
+        now = datetime.now(timezone.utc)
+        current_end = ensure_utc(target.trial_ends_at)
+        base = current_end if (current_end and current_end > now) else now
+        target.trial_ends_at = base + timedelta(days=payload.extend_days)
+        target.subscription_status = "active"
+
+    db.commit()
+    db.refresh(target)
+    is_active, days_left = compute_subscription_state(target)
+    return {
+        "id": target.id,
+        "plan_name": target.plan_name,
+        "subscription_status": target.subscription_status,
+        "trial_ends_at": target.trial_ends_at,
+        "subscription_active": is_active,
+        "days_remaining": days_left,
+        "notes": target.notes or "",
     }
