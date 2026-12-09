@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, Check, ExternalLink } from 'lucide-react';
+import { AlertCircle, Check, ExternalLink, Loader2, MapPin } from 'lucide-react';
 import { apiRequest } from '../api';
 import { PhoneLockScreenMockup } from '../components/PhoneMockup';
-import ShopMapPicker from '../components/ShopMapPicker';
+import ShopMapPicker, { searchPlacesFuzzy, resolveArcgisCandidate } from '../components/ShopMapPicker';
 
 export default function ShopsPage({ merchant }) {
   const [name, setName] = useState(merchant?.business_name || 'Nexus Café');
@@ -16,6 +16,7 @@ export default function ShopsPage({ merchant }) {
   const [nearbyMessage, setNearbyMessage] = useState('Paas hi ho? Aaj ki coffee pe stamp pakka.');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [locatingAddr, setLocatingAddr] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -54,6 +55,39 @@ export default function ShopsPage({ merchant }) {
     const parsed = Number(val);
     if (val.trim() !== '' && Number.isFinite(parsed) && parsed >= -180 && parsed <= 180) {
       setLongitude(parsed);
+    }
+  }
+
+  async function handleLocateAddress() {
+    const q = address.trim();
+    if (!q) {
+      setErrorMsg('Please enter a shop address first.');
+      return;
+    }
+    setErrorMsg('');
+    setLocatingAddr(true);
+    try {
+      const matches = await searchPlacesFuzzy(q, latitude, longitude);
+      if (matches.length === 0) {
+        setErrorMsg('Address not found on map. Try "Area, City" (e.g. "Dabholi, Surat") or click on the map.');
+        return;
+      }
+      let lat = matches[0].lat;
+      let lng = matches[0].lng;
+      if (matches[0].source === 'arcgis' && matches[0].magicKey) {
+        const resolved = await resolveArcgisCandidate(matches[0]);
+        if (resolved) {
+          lat = resolved.lat;
+          lng = resolved.lng;
+        }
+      }
+      if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
+        syncCoords(Number(Number(lat).toFixed(6)), Number(Number(lng).toFixed(6)));
+      }
+    } catch {
+      setErrorMsg('Could not locate address right now. Try searching inside the map box.');
+    } finally {
+      setLocatingAddr(false);
     }
   }
 
@@ -134,6 +168,7 @@ export default function ShopsPage({ merchant }) {
             longitude={longitude}
             radiusMeters={radiusMeters}
             shopName={name}
+            shopAddress={address}
             onLocationChange={syncCoords}
             onAddressFound={(foundAddr) => setAddress(foundAddr.slice(0, 300))}
           />
@@ -218,14 +253,29 @@ export default function ShopsPage({ merchant }) {
               <label className="block text-xs font-bold uppercase tracking-wider text-[#5E7066] mb-1">
                 Shop Address
               </label>
-              <input
-                type="text"
-                maxLength={300}
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Shop address or landmark..."
-                className="w-full px-3.5 py-2 rounded-xl border border-[#D4DFD8] bg-[#FAFBF9] text-sm"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="Shop address or landmark..."
+                  className="flex-1 px-3.5 py-2 rounded-xl border border-[#D4DFD8] bg-[#FAFBF9] text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={locatingAddr}
+                  onClick={handleLocateAddress}
+                  className="px-3.5 py-2 rounded-xl bg-[#EEF3EF] hover:bg-[#E0EAE3] text-[#143628] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
+                >
+                  {locatingAddr ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <MapPin className="w-3.5 h-3.5" />
+                  )}
+                  Find on Map
+                </button>
+              </div>
             </div>
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-[#5E7066] mb-1">

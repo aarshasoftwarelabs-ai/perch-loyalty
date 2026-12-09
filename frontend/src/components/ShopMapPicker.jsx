@@ -290,6 +290,32 @@ function buildSearchVariants(queryText) {
   return variants;
 }
 
+async function fetchArcgisCandidates(q, biasLat, biasLng) {
+  try {
+    const locParam =
+      Number.isFinite(biasLat) && Number.isFinite(biasLng) ? `&location=${biasLng},${biasLat}` : '';
+    const res = await fetch(
+      `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&SingleLine=${encodeURIComponent(
+        q
+      )}&maxLocations=5${locParam}`
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const cands = Array.isArray(data?.candidates) ? data.candidates : [];
+    return cands
+      .filter((c) => c?.location && Number(c.score || 0) >= 65)
+      .map((c, idx) => ({
+        id: `arccand-${idx}-${c.location.y}-${c.location.x}`,
+        lat: Number(c.location.y),
+        lng: Number(c.location.x),
+        label: c.address || q,
+        source: 'arcgis-cand',
+      }));
+  } catch {
+    return [];
+  }
+}
+
 async function fetchArcgisSuggestions(q, biasLat, biasLng) {
   try {
     const locParam =
@@ -313,7 +339,7 @@ async function fetchArcgisSuggestions(q, biasLat, biasLng) {
   }
 }
 
-async function resolveArcgisCandidate(item) {
+export async function resolveArcgisCandidate(item) {
   const res = await fetch(
     `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&magicKey=${encodeURIComponent(
       item.magicKey
@@ -354,7 +380,7 @@ async function fetchPhotonResults(q, biasLat, biasLng) {
   }
 }
 
-async function searchPlacesFuzzy(queryText, biasLat, biasLng) {
+export async function searchPlacesFuzzy(queryText, biasLat, biasLng) {
   const direct = parseDirectCoordsOrGoogleUrl(queryText);
   if (direct) {
     return [{ id: 'direct-coords', ...direct, source: 'direct' }];
@@ -377,10 +403,12 @@ async function searchPlacesFuzzy(queryText, biasLat, biasLng) {
   }
 
   for (const variant of variants) {
-    const [arcList, phList] = await Promise.all([
+    const [candList, arcList, phList] = await Promise.all([
+      fetchArcgisCandidates(variant, biasLat, biasLng),
       fetchArcgisSuggestions(variant, biasLat, biasLng),
       fetchPhotonResults(variant, biasLat, biasLng),
     ]);
+    addUnique(candList);
     addUnique(arcList);
     addUnique(phList);
 
@@ -435,6 +463,7 @@ export default function ShopMapPicker({
   longitude,
   radiusMeters,
   shopName,
+  shopAddress = '',
   onLocationChange,
   onAddressFound,
 }) {
@@ -770,17 +799,44 @@ export default function ShopMapPicker({
   }
 
   async function fallbackToIpLocation() {
+    // If the user already typed a shop address (e.g. Surat), center on that address instead of ISP IP (which may route via Ahmedabad).
+    const typedAddr = (shopAddress || '').trim();
+    if (typedAddr.length >= 3) {
+      try {
+        const matches = await searchPlacesFuzzy(typedAddr);
+        if (matches.length > 0) {
+          let lat = matches[0].lat;
+          let lng = matches[0].lng;
+          if (matches[0].source === 'arcgis' && matches[0].magicKey) {
+            const resolved = await resolveArcgisCandidate(matches[0]);
+            if (resolved) {
+              lat = resolved.lat;
+              lng = resolved.lng;
+            }
+          }
+          if (Number.isFinite(Number(lat)) && Number.isFinite(Number(lng))) {
+            onLocationChange?.(Number(Number(lat).toFixed(6)), Number(Number(lng).toFixed(6)));
+            setMapNotice({
+              type: 'info',
+              text: `Centered on "${typedAddr}" — drag the pin to your exact shop.`,
+            });
+            setLocating(false);
+            return;
+          }
+        }
+      } catch {
+        // continue to IP fallback below
+      }
+    }
+
     const ipLoc = await detectLocationViaIP();
     if (ipLoc) {
       const lat = Number(ipLoc.lat.toFixed(6));
       const lng = Number(ipLoc.lng.toFixed(6));
       onLocationChange?.(lat, lng);
-      if (ipLoc.label) {
-        onAddressFound?.(ipLoc.label);
-      }
       setMapNotice({
         type: 'info',
-        text: `Centered near ${ipLoc.label || 'your city'} — drag the pin to your exact shop.`,
+        text: `Approximate ISP city: ${ipLoc.label || 'your area'} (PC has no GPS — search your exact area above or click on the map).`,
       });
     } else {
       setMapNotice({
