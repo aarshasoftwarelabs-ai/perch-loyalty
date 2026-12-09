@@ -1,12 +1,48 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Map as MapLibreMap, Marker as MapLibreMarker } from 'maplibre-gl';
+import { Map as MapLibreMap, Marker as MapLibreMarker, setWorkerUrl } from 'maplibre-gl';
+import maplibreWorkerCode from 'maplibre-gl/dist/maplibre-gl-worker.mjs?raw';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Crosshair, Loader2, Minus, Plus, Search } from 'lucide-react';
 
+let workerConfigured = false;
+function ensureMapLibreWorker() {
+  if (workerConfigured) return;
+  workerConfigured = true;
+  if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
+    // Opaque file:// origins in Electron cannot fetch file:// or spawn blob: module workers.
+    setWorkerUrl(`data:text/javascript;charset=utf-8,${encodeURIComponent(maplibreWorkerCode)}`);
+  } else {
+    const blob = new Blob([maplibreWorkerCode], { type: 'text/javascript' });
+    setWorkerUrl(URL.createObjectURL(blob));
+  }
+}
+
 const STYLE_URLS = {
   liberty: 'https://tiles.openfreemap.org/styles/liberty',
-  voyagerFallback: 'https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json',
-  darkFallback: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+};
+
+const ESRI_STREET_FALLBACK_STYLE = {
+  version: 8,
+  sources: {
+    'esri-street': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      attribution: 'Tiles &copy; Esri',
+      maxzoom: 19,
+    },
+  },
+  layers: [
+    {
+      id: 'esri-street-layer',
+      type: 'raster',
+      source: 'esri-street',
+      minzoom: 0,
+      maxzoom: 20,
+    },
+  ],
 };
 
 const SATELLITE_HYBRID_STYLE = {
@@ -21,10 +57,18 @@ const SATELLITE_HYBRID_STYLE = {
       attribution: 'Tiles &copy; Esri',
       maxzoom: 19,
     },
-    'carto-hybrid-labels': {
+    'esri-transport-labels': {
       type: 'raster',
       tiles: [
-        'https://basemaps.cartocdn.com/rastertiles/dark_only_labels/{z}/{x}/{y}.png',
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+    },
+    'esri-place-labels': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
       ],
       tileSize: 256,
       maxzoom: 19,
@@ -39,9 +83,16 @@ const SATELLITE_HYBRID_STYLE = {
       maxzoom: 20,
     },
     {
-      id: 'satellite-labels-overlay',
+      id: 'esri-transport-layer',
       type: 'raster',
-      source: 'carto-hybrid-labels',
+      source: 'esri-transport-labels',
+      minzoom: 0,
+      maxzoom: 20,
+    },
+    {
+      id: 'esri-places-layer',
+      type: 'raster',
+      source: 'esri-place-labels',
       minzoom: 0,
       maxzoom: 20,
     },
@@ -177,7 +228,7 @@ async function resolveMapStyle(mode) {
     const json = await res.json();
     return customizePerchStyle(json, mode === 'dark');
   } catch {
-    return mode === 'dark' ? STYLE_URLS.darkFallback : STYLE_URLS.voyagerFallback;
+    return ESRI_STREET_FALLBACK_STYLE;
   }
 }
 
@@ -284,7 +335,7 @@ export default function ShopMapPicker({
   }, [latitude, longitude, radiusMeters]);
 
   function syncGeofenceLayer(map) {
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map) return;
     const { lat, lng, radius } = latestCoordsRef.current;
     const data = createGeofenceGeoJSON(lat, lng, radius);
     const existing = map.getSource('perch-geofence');
@@ -293,26 +344,30 @@ export default function ShopMapPicker({
       return;
     }
 
-    const isDarkOrSat = mapModeRef.current === 'dark' || mapModeRef.current === 'satellite';
-    map.addSource('perch-geofence', { type: 'geojson', data });
-    map.addLayer({
-      id: 'perch-geofence-fill',
-      type: 'fill',
-      source: 'perch-geofence',
-      paint: {
-        'fill-color': isDarkOrSat ? '#34D399' : '#143628',
-        'fill-opacity': isDarkOrSat ? 0.2 : 0.14,
-      },
-    });
-    map.addLayer({
-      id: 'perch-geofence-outline',
-      type: 'line',
-      source: 'perch-geofence',
-      paint: {
-        'line-color': isDarkOrSat ? '#6EE7B7' : '#143628',
-        'line-width': 2.2,
-      },
-    });
+    try {
+      const isDarkOrSat = mapModeRef.current === 'dark' || mapModeRef.current === 'satellite';
+      map.addSource('perch-geofence', { type: 'geojson', data });
+      map.addLayer({
+        id: 'perch-geofence-fill',
+        type: 'fill',
+        source: 'perch-geofence',
+        paint: {
+          'fill-color': isDarkOrSat ? '#34D399' : '#143628',
+          'fill-opacity': isDarkOrSat ? 0.2 : 0.14,
+        },
+      });
+      map.addLayer({
+        id: 'perch-geofence-outline',
+        type: 'line',
+        source: 'perch-geofence',
+        paint: {
+          'line-color': isDarkOrSat ? '#6EE7B7' : '#143628',
+          'line-width': 2.2,
+        },
+      });
+    } catch {
+      // Style still initializing; next style.load/load event will attach layer.
+    }
   }
 
   useEffect(() => {
@@ -323,6 +378,7 @@ export default function ShopMapPicker({
 
     async function initMap() {
       try {
+        ensureMapLibreWorker();
         const initialStyle = await resolveMapStyle('perch');
         if (cancelled || !containerRef.current) return;
 
@@ -360,6 +416,9 @@ export default function ShopMapPicker({
         }
 
         map.on('style.load', () => {
+          syncGeofenceLayer(map);
+        });
+        map.on('load', () => {
           syncGeofenceLayer(map);
         });
 
@@ -444,7 +503,6 @@ export default function ShopMapPicker({
     }
     const q = searchQuery.trim();
     if (q.length < 3) {
-      setResults([]);
       return undefined;
     }
 
@@ -465,6 +523,7 @@ export default function ShopMapPicker({
     setMapMode(nextMode);
     const map = mapRef.current;
     if (!map) return;
+    map.easeTo({ pitch: nextMode === 'satellite' ? 0 : is3D ? 35 : 0, duration: 250 });
     const style = await resolveMapStyle(nextMode);
     map.setStyle(style);
   }
@@ -546,81 +605,88 @@ export default function ShopMapPicker({
           <div ref={containerRef} className="h-80 w-full z-0" />
         )}
 
-        {/* Top-Left Floating Glass Search Bar */}
-        <div className="absolute top-3 left-3 right-3 sm:right-auto sm:w-72 z-10 space-y-1.5">
-          <div className="flex items-center gap-1.5 bg-white/92 backdrop-blur-md border border-[#DCE5DF] rounded-2xl px-3 py-1.5 shadow-md">
-            <Search className="w-4 h-4 text-[#5E7066] shrink-0" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  runSearch(searchQuery);
-                }
-              }}
-              placeholder="Search café area or city..."
-              className="w-full bg-transparent text-xs font-medium text-[#111C16] placeholder:text-[#7D9186] focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={searching}
-              onClick={() => runSearch(searchQuery)}
-              className="px-2.5 py-1 rounded-xl bg-[#143628] text-white text-[11px] font-bold hover:bg-[#1B4735] cursor-pointer disabled:opacity-60 shrink-0"
-            >
-              {searching ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Go'}
-            </button>
+        {/* Top Floating Bar: Search + Style Switcher (no overlap) */}
+        <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex items-start justify-between gap-2">
+          <div className="pointer-events-auto flex-1 max-w-xs space-y-1.5 min-w-0">
+            <div className="flex items-center gap-1.5 bg-white/92 backdrop-blur-md border border-[#DCE5DF] rounded-2xl px-3 py-1.5 shadow-md">
+              <Search className="w-4 h-4 text-[#5E7066] shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSearchQuery(val);
+                  if (val.trim().length < 3) {
+                    setResults([]);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    runSearch(searchQuery);
+                  }
+                }}
+                placeholder="Search café area or city..."
+                className="w-full min-w-0 bg-transparent text-xs font-medium text-[#111C16] placeholder:text-[#7D9186] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={searching}
+                onClick={() => runSearch(searchQuery)}
+                className="px-2.5 py-1 rounded-xl bg-[#143628] text-white text-[11px] font-bold hover:bg-[#1B4735] cursor-pointer disabled:opacity-60 shrink-0"
+              >
+                {searching ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Go'}
+              </button>
+            </div>
+
+            {results.length > 0 && (
+              <div className="rounded-2xl bg-white/95 backdrop-blur-md border border-[#D4DFD8] divide-y divide-[#EEF3EF] shadow-lg max-h-44 overflow-auto">
+                {results.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => selectPlace(item)}
+                    className="w-full text-left px-3 py-2 text-[11px] font-medium text-[#111C16] hover:bg-[#E7F0EA] transition cursor-pointer"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {results.length > 0 && (
-            <div className="rounded-2xl bg-white/95 backdrop-blur-md border border-[#D4DFD8] divide-y divide-[#EEF3EF] shadow-lg max-h-44 overflow-auto">
-              {results.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectPlace(item)}
-                  className="w-full text-left px-3 py-2 text-[11px] font-medium text-[#111C16] hover:bg-[#E7F0EA] transition cursor-pointer"
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Top-Right Floating Style Switcher (Perch / Dark / Satellite + 3D) */}
-        <div className="hidden sm:flex items-center gap-1.5 absolute top-3 right-3 z-10 bg-white/92 backdrop-blur-md border border-[#DCE5DF] rounded-2xl p-1 shadow-md">
-          {[
-            { id: 'perch', label: 'Perch' },
-            { id: 'dark', label: 'Dark' },
-            { id: 'satellite', label: 'Satellite' },
-          ].map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => switchMapMode(opt.id)}
-              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${
-                mapMode === opt.id
-                  ? 'bg-[#143628] text-white shadow-sm'
-                  : 'text-[#4B6155] hover:bg-[#EEF3EF]'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-          {mapMode !== 'satellite' && (
-            <button
-              type="button"
-              onClick={toggle3D}
-              className={`px-2 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${
-                is3D ? 'bg-[#F7B955] text-[#111C16]' : 'text-[#4B6155] hover:bg-[#EEF3EF]'
-              }`}
-              title="Toggle 3D tilt"
-            >
-              3D
-            </button>
-          )}
+          <div className="pointer-events-auto hidden sm:flex items-center gap-1 shrink-0 bg-white/92 backdrop-blur-md border border-[#DCE5DF] rounded-2xl p-1 shadow-md">
+            {[
+              { id: 'perch', label: 'Perch' },
+              { id: 'dark', label: 'Dark' },
+              { id: 'satellite', label: 'Satellite' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => switchMapMode(opt.id)}
+                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                  mapMode === opt.id
+                    ? 'bg-[#143628] text-white shadow-sm'
+                    : 'text-[#4B6155] hover:bg-[#EEF3EF]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+            {mapMode !== 'satellite' && (
+              <button
+                type="button"
+                onClick={toggle3D}
+                className={`px-2 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                  is3D ? 'bg-[#F7B955] text-[#111C16]' : 'text-[#4B6155] hover:bg-[#EEF3EF]'
+                }`}
+                title="Toggle 3D tilt"
+              >
+                3D
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Bottom-Right Custom Zoom + GPS Buttons */}
