@@ -25,7 +25,7 @@ from .auth import (
     verify_password,
 )
 from .database import Base, IS_SQLITE, SessionLocal, UPLOAD_DIR, engine, get_db, run_safe_migrations
-from .models import Customer, LoyaltyCard, Merchant, Message, Shop, Transaction
+from .models import CheckIn, Customer, LoyaltyCard, Merchant, Message, Shop, Transaction
 from .schemas import (
     AdminMerchantUpdate,
     CardOut,
@@ -90,6 +90,42 @@ def serialize_merchant(merchant: Merchant) -> MerchantOut:
     out.subscription_active = is_active
     out.days_remaining = days_left
     return out
+
+
+def create_or_bump_checkin(db: Session, customer: Customer) -> CheckIn:
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=15)
+    existing = (
+        db.query(CheckIn)
+        .filter(
+            CheckIn.customer_id == customer.id,
+            CheckIn.status == "pending",
+            CheckIn.created_at >= cutoff,
+        )
+        .order_by(CheckIn.created_at.desc())
+        .first()
+    )
+    if existing:
+        existing.created_at = now
+        return existing
+
+    checkin = CheckIn(
+        merchant_id=customer.merchant_id,
+        customer_id=customer.id,
+        card_id=customer.card_id,
+        status="pending",
+        created_at=now,
+    )
+    db.add(checkin)
+    return checkin
+
+
+def resolve_pending_checkins(db: Session, customer_id: int, now: datetime) -> None:
+    (
+        db.query(CheckIn)
+        .filter(CheckIn.customer_id == customer_id, CheckIn.status == "pending")
+        .update({"status": "completed", "resolved_at": now}, synchronize_session=False)
+    )
 
 
 def normalize_phone(raw: Optional[str]) -> Optional[str]:
@@ -381,6 +417,7 @@ def join_loyalty_card(
         if clean_email:
             existing.email = clean_email
         existing.marketing_opt_in = payload.marketing_opt_in
+        create_or_bump_checkin(db, existing)
         db.commit()
         db.refresh(existing)
         return {"pass_token": existing.pass_token, "customer": CustomerOut.model_validate(existing)}
@@ -399,9 +436,33 @@ def join_loyalty_card(
         tier_level=compute_tier(0, card.levels_config),
     )
     db.add(customer)
+    db.flush()
+    create_or_bump_checkin(db, customer)
     db.commit()
     db.refresh(customer)
     return {"pass_token": customer.pass_token, "customer": CustomerOut.model_validate(customer)}
+
+
+@app.post("/api/public/pass/{pass_token}/checkin")
+def public_customer_checkin(pass_token: str, db: Session = Depends(get_db)):
+    customer = db.query(Customer).filter(Customer.pass_token == pass_token).first()
+    if not customer:
+        raise HTTPException(status_code=404, detail="Pass not found")
+
+    merchant = db.query(Merchant).filter(Merchant.id == customer.merchant_id).first()
+    if merchant:
+        is_active, _ = compute_subscription_state(merchant)
+        if not is_active:
+            raise HTTPException(status_code=403, detail="This shop's loyalty card is currently paused")
+
+    checkin = create_or_bump_checkin(db, customer)
+    db.commit()
+    db.refresh(checkin)
+    return {
+        "checkin_id": checkin.id,
+        "status": checkin.status,
+        "message": "Checked in! Ready at the counter.",
+    }
 
 
 @app.get("/api/public/pass/{pass_token}")
@@ -559,6 +620,7 @@ def scan_stamp(
         created_at=now,
     )
     db.add(tx)
+    resolve_pending_checkins(db, customer.id, now)
     db.commit()
     db.refresh(customer)
 
@@ -603,6 +665,7 @@ def scan_redeem(
         note=f"Redeemed: {card.reward_title}",
     )
     db.add(tx)
+    resolve_pending_checkins(db, customer.id, datetime.now(timezone.utc))
     db.commit()
     db.refresh(customer)
 
@@ -610,6 +673,56 @@ def scan_redeem(
         "message": f"Reward given: {card.reward_title}",
         "customer": CustomerOut.model_validate(customer),
     }
+
+
+@app.get("/api/checkins")
+def list_pending_checkins(
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=4)
+    rows = (
+        db.query(CheckIn, Customer)
+        .join(Customer, Customer.id == CheckIn.customer_id)
+        .filter(
+            CheckIn.merchant_id == merchant.id,
+            CheckIn.status == "pending",
+            CheckIn.created_at >= cutoff,
+        )
+        .order_by(CheckIn.created_at.desc())
+        .all()
+    )
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.merchant_id == merchant.id).first()
+    return {
+        "card": CardOut.model_validate(card) if card else None,
+        "checkins": [
+            {
+                "id": ci.id,
+                "created_at": ci.created_at,
+                "customer": CustomerOut.model_validate(cust),
+            }
+            for ci, cust in rows
+        ],
+    }
+
+
+@app.delete("/api/checkins/{checkin_id}")
+def dismiss_checkin(
+    checkin_id: int,
+    merchant: Merchant = Depends(get_current_merchant),
+    db: Session = Depends(get_db),
+):
+    ci = (
+        db.query(CheckIn)
+        .filter(CheckIn.id == checkin_id, CheckIn.merchant_id == merchant.id)
+        .first()
+    )
+    if not ci:
+        raise HTTPException(status_code=404, detail="Check-in not found")
+    ci.status = "dismissed"
+    ci.resolved_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"ok": True}
 
 
 # ─── Customers ──────────────────────────────────────────────────────────────────

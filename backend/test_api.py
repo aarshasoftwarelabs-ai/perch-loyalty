@@ -138,6 +138,23 @@ def run_tests():
         r = c.post("/api/scan/stamp", headers=headers, json={"pass_token": phone_token})
         assert r.status_code == 200, r.text
 
+        # 11. Customer 1-Tap Check-In -> appears in Live Queue -> cleared after stamp/dismiss
+        r = c.get("/api/checkins", headers=headers)
+        assert r.status_code == 200 and len(r.json()["checkins"]) == 0, r.text
+
+        r = c.post(f"/api/public/pass/{pass_token}/checkin")
+        assert r.status_code == 200 and r.json()["status"] == "pending", r.text
+
+        r = c.get("/api/checkins", headers=headers)
+        assert r.status_code == 200 and len(r.json()["checkins"]) == 1, r.text
+        ci_id = r.json()["checkins"][0]["id"]
+
+        r = c.delete(f"/api/checkins/{ci_id}", headers=headers)
+        assert r.status_code == 200, r.text
+
+        r = c.get("/api/checkins", headers=headers)
+        assert r.status_code == 200 and len(r.json()["checkins"]) == 0, r.text
+
         print("ALL API INTEGRATION TESTS PASSED!")
 
 

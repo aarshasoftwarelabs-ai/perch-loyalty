@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import React, { useEffect, useRef, useState } from 'react';
+import { useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   Bell,
+  BellRing,
   CheckCircle2,
   Code2,
   Gift,
@@ -34,6 +35,7 @@ function formatDistance(meters) {
 
 export default function PublicPassPage() {
   const { passToken } = useParams();
+  const [searchParams] = useSearchParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [stubModal, setStubModal] = useState(null); // { title, payload }
@@ -43,10 +45,28 @@ export default function PublicPassPage() {
   const [staffStatus, setStaffStatus] = useState(null);
   const [checkingGps, setCheckingGps] = useState(false);
   const [gpsStatus, setGpsStatus] = useState(null);
+  const [checkinBusy, setCheckinBusy] = useState(false);
+  const [checkinNotice, setCheckinNotice] = useState(
+    searchParams.get('checkedin') === '1'
+      ? { type: 'waiting', text: 'Checked in! Your name is on the counter screen for your stamp.' }
+      : null
+  );
+  const prevVisitsRef = useRef(null);
 
   async function fetchPass() {
     try {
       const res = await apiRequest(`/api/public/pass/${passToken}`);
+      if (res?.card?.join_code && res?.customer?.pass_token) {
+        localStorage.setItem(`bitepass_pass_${res.card.join_code}`, res.customer.pass_token);
+      }
+      const nextVisits = res?.customer?.visits_count ?? 0;
+      if (prevVisitsRef.current !== null && nextVisits > prevVisitsRef.current) {
+        setCheckinNotice({
+          type: 'done',
+          text: 'Stamp updated on your card!',
+        });
+      }
+      prevVisitsRef.current = nextVisits;
       setData(res);
     } catch (err) {
       setError(err.message);
@@ -132,9 +152,51 @@ export default function PublicPassPage() {
     }
   }
 
+  async function handleCustomerCheckIn() {
+    setCheckinBusy(true);
+    try {
+      await apiRequest(`/api/public/pass/${passToken}/checkin`, { method: 'POST' });
+      setCheckinNotice({
+        type: 'waiting',
+        text: 'Checked in! Your name is now on the counter screen for your stamp.',
+      });
+    } catch (err) {
+      setCheckinNotice({ type: 'error', text: err.message });
+    } finally {
+      setCheckinBusy(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-[#EEF3EF] py-6 px-4">
       <div className="max-w-sm mx-auto space-y-4">
+        {/* Customer 1-Tap Counter Check-In (hidden for logged-in merchant staff) */}
+        {!isOwnerStaff && (
+          <div className="bg-white rounded-2xl border border-[#DCE5DF] p-3.5 shadow-sm space-y-2">
+            <button
+              type="button"
+              disabled={checkinBusy}
+              onClick={handleCustomerCheckIn}
+              className="w-full py-3 px-4 rounded-xl bg-[#143628] hover:bg-[#1B4735] text-white text-xs font-extrabold flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
+            >
+              <BellRing className="w-4 h-4" />
+              {checkinBusy ? 'Sending Check-In...' : 'Check-In at Counter for Stamp'}
+            </button>
+            {checkinNotice && (
+              <div
+                className={`text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 ${
+                  checkinNotice.type === 'error'
+                    ? 'bg-red-50 text-red-700'
+                    : 'bg-[#E7F0EA] text-[#143628]'
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                {checkinNotice.text}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Merchant Staff Quick-Stamp Bar (only visible when shop owner/staff is logged in) */}
         {isOwnerStaff && (
           <div className="bg-white rounded-2xl border border-[#C6DBD0] p-3.5 shadow-sm space-y-2.5">

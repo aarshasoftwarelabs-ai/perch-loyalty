@@ -2,13 +2,13 @@ import React from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
+  BellRing,
   CreditCard,
   Home,
   Lock,
   LogOut,
   MapPin,
   MessageSquare,
-  QrCode,
   ShieldCheck,
   Users,
 } from 'lucide-react';
@@ -18,7 +18,7 @@ import { PerchBirdMark } from './BrandLogo';
 const NAV_ITEMS = [
   { to: '/app/home', label: 'Home', icon: Home },
   { to: '/app/cards', label: 'Cards', icon: CreditCard },
-  { to: '/app/scan', label: 'Scan', icon: QrCode },
+  { to: '/app/scan', label: 'Check-Ins', icon: BellRing },
   { to: '/app/customers', label: 'Customers', icon: Users },
   { to: '/app/messages', label: 'Messages', icon: MessageSquare },
   { to: '/app/shops', label: 'Shops', icon: MapPin },

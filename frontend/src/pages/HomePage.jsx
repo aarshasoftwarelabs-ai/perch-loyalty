@@ -3,11 +3,11 @@ import { Link } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Award,
+  BellRing,
   Check,
   Copy,
   ExternalLink,
   Printer,
-  QrCode,
   Sparkles,
   Stamp,
   Users,
@@ -52,7 +52,7 @@ export default function HomePage() {
             to="/app/scan"
             className="px-4 py-2.5 rounded-xl bg-[#143628] hover:bg-[#1B4735] text-white text-sm font-bold inline-flex items-center gap-2 transition shadow-sm"
           >
-            <QrCode className="w-4 h-4" /> Scan Customer Card
+            <BellRing className="w-4 h-4" /> Live Check-Ins & Stamps
           </Link>
         </div>
       </div>

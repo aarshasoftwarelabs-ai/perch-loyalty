@@ -130,3 +130,15 @@ class Shop(Base):
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     merchant = relationship("Merchant", back_populates="shops")
+
+
+class CheckIn(Base):
+    __tablename__ = "check_ins"
+
+    id = Column(Integer, primary_key=True, index=True)
+    merchant_id = Column(Integer, ForeignKey("merchants.id"), nullable=False, index=True)
+    customer_id = Column(Integer, ForeignKey("customers.id"), nullable=False, index=True)
+    card_id = Column(Integer, ForeignKey("loyalty_cards.id"), nullable=False)
+    status = Column(String(20), default="pending", nullable=False, index=True)  # pending | completed | dismissed
+    created_at = Column(DateTime, default=utcnow, index=True)
+    resolved_at = Column(DateTime, nullable=True)
