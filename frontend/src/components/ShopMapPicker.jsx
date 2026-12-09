@@ -120,7 +120,7 @@ function createGeofenceGeoJSON(lat, lng, radiusMeters, steps = 64) {
     const bearing = (i * 2 * Math.PI) / steps;
     const pLat = Math.asin(
       Math.sin(latRad) * Math.cos(angularDist) +
-        Math.cos(latRad) * Math.sin(angularDist) * Math.cos(bearing)
+      Math.cos(latRad) * Math.sin(angularDist) * Math.cos(bearing)
     );
     const pLng =
       lngRad +
@@ -886,11 +886,10 @@ export default function ShopMapPicker({
                 key={opt.id}
                 type="button"
                 onClick={() => switchMapMode(opt.id)}
-                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${
-                  mapMode === opt.id
+                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${mapMode === opt.id
                     ? 'bg-[#143628] text-white shadow-sm'
                     : 'text-[#4B6155] hover:bg-[#EEF3EF]'
-                }`}
+                  }`}
               >
                 {opt.label}
               </button>
@@ -899,9 +898,8 @@ export default function ShopMapPicker({
               <button
                 type="button"
                 onClick={toggle3D}
-                className={`px-2 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${
-                  is3D ? 'bg-[#F7B955] text-[#111C16]' : 'text-[#4B6155] hover:bg-[#EEF3EF]'
-                }`}
+                className={`px-2 py-1 rounded-xl text-[11px] font-bold transition cursor-pointer ${is3D ? 'bg-[#F7B955] text-[#111C16]' : 'text-[#4B6155] hover:bg-[#EEF3EF]'
+                  }`}
                 title="Toggle 3D tilt"
               >
                 3D
@@ -962,9 +960,8 @@ export default function ShopMapPicker({
               key={opt.id}
               type="button"
               onClick={() => switchMapMode(opt.id)}
-              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer ${
-                mapMode === opt.id ? 'bg-[#143628] text-white' : 'text-[#4B6155]'
-              }`}
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer ${mapMode === opt.id ? 'bg-[#143628] text-white' : 'text-[#4B6155]'
+                }`}
             >
               {opt.label}
             </button>
@@ -974,9 +971,8 @@ export default function ShopMapPicker({
           <button
             type="button"
             onClick={toggle3D}
-            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer ${
-              is3D ? 'bg-[#F7B955] text-[#111C16]' : 'text-[#4B6155]'
-            }`}
+            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer ${is3D ? 'bg-[#F7B955] text-[#111C16]' : 'text-[#4B6155]'
+              }`}
           >
             3D
           </button>
@@ -985,11 +981,10 @@ export default function ShopMapPicker({
 
       {mapNotice && (
         <div
-          className={`text-xs font-medium px-3 py-2 rounded-xl border ${
-            mapNotice.type === 'info'
+          className={`text-xs font-medium px-3 py-2 rounded-xl border ${mapNotice.type === 'info'
               ? 'text-[#143628] bg-[#E7F0EA] border-[#C6DBD0]'
               : 'text-[#92400E] bg-[#FEF3C7] border-[#FDE68A]'
-          }`}
+            }`}
         >
           {mapNotice.text}
         </div>
