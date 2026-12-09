@@ -11,7 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import { clearToken } from '../api';
-import { MerchantAvatar, PerchBirdMark } from './BrandLogo';
+import { PerchBirdMark } from './BrandLogo';
 
 const NAV_ITEMS = [
   { to: '/app/home', label: 'Home', icon: Home },
@@ -33,22 +33,17 @@ export default function DashboardLayout({ merchant, onLogout }) {
   }
 
   return (
-    <div className="min-h-screen bg-[#F3F6F3] flex flex-col md:flex-row">
-      {/* Sidebar continuing Perch UI */}
-      <aside className="w-full md:w-64 bg-white border-b md:border-b-0 md:border-r border-[#DFE8E2] flex flex-col shrink-0 shadow-[1px_0_12px_rgba(20,54,40,0.03)]">
-        <div className="px-5 py-5 border-b border-[#EDF2EE] flex items-center justify-between md:justify-start gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#E7F0EA] flex items-center justify-center shrink-0">
-              <PerchBirdMark className="w-5 h-5 text-[#143628]" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-extrabold text-base text-[#111C16] tracking-tight leading-tight">
-                Perch
-              </div>
-              <div className="text-xs font-semibold text-[#5E7066] truncate">
-                {merchant?.business_name || 'Your Shop'}
-              </div>
-            </div>
+    <div className="min-h-screen bg-[#F4F7F4] flex flex-col md:flex-row">
+      {/* Sidebar matching Perch UI */}
+      <aside className="w-full md:w-64 bg-white border-b md:border-b-0 md:border-r border-[#E2EAE4] flex flex-col shrink-0">
+        <div className="px-6 py-5 border-b border-[#EEF3EF] flex items-center justify-between md:justify-start gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <PerchBirdMark className="w-6 h-6 text-[#143628] shrink-0" />
+            <span className="font-extrabold text-base text-[#111C16] tracking-tight">Perch</span>
+            <span className="text-[#8CA094]">–</span>
+            <span className="text-sm font-semibold text-[#3C5246] truncate">
+              {merchant?.business_name || 'Your Shop'}
+            </span>
           </div>
           <button
             onClick={handleLogout}
@@ -64,9 +59,9 @@ export default function DashboardLayout({ merchant, onLogout }) {
               key={to}
               to={to}
               className={({ isActive }) =>
-                `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all whitespace-nowrap ${
+                `flex items-center gap-3 px-4 py-2.5 rounded-xl text-sm font-semibold transition whitespace-nowrap ${
                   isActive
-                    ? 'bg-[#143628] text-white shadow-sm shadow-[#143628]/20'
+                    ? 'bg-[#143628] text-white shadow-sm'
                     : 'text-[#4B6155] hover:bg-[#EFF4F0] hover:text-[#111C16]'
                 }`
               }
@@ -77,24 +72,17 @@ export default function DashboardLayout({ merchant, onLogout }) {
           ))}
         </nav>
 
-        <div className="hidden md:flex p-3.5 m-3 rounded-2xl bg-[#F7FAF7] border border-[#E5EDE7] items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <MerchantAvatar
-              logoUrl={merchant?.logo_url}
-              businessName={merchant?.business_name}
-              size="sm"
-            />
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-[#111C16] truncate">
-                {merchant?.business_name}
-              </div>
-              <div className="text-[11px] text-[#6B8074] truncate">{merchant?.email}</div>
+        <div className="hidden md:flex p-4 border-t border-[#EEF3EF] items-center justify-between">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[#111C16] truncate">
+              {merchant?.business_name}
             </div>
+            <div className="text-[11px] text-[#6B8074] truncate">{merchant?.email}</div>
           </div>
           <button
             onClick={handleLogout}
             title="Sign out"
-            className="p-2 rounded-xl text-[#5E7066] hover:bg-red-50 hover:text-red-600 transition cursor-pointer shrink-0"
+            className="p-2 rounded-lg text-[#5E7066] hover:bg-red-50 hover:text-red-600 transition cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
           </button>
@@ -102,7 +90,7 @@ export default function DashboardLayout({ merchant, onLogout }) {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-5 md:p-7 lg:p-8 max-w-6xl w-full mx-auto">
+      <main className="flex-1 p-5 md:p-8 lg:p-10 max-w-6xl w-full mx-auto">
         <Outlet />
       </main>
     </div>

@@ -43,12 +43,8 @@ export default function LoyaltyCardPreview({
 
   return (
     <div
-      className="rounded-3xl text-white shadow-xl overflow-hidden transition-colors duration-300 select-none relative ring-1 ring-black/10"
-      style={{
-        backgroundColor: cardColor || '#143628',
-        backgroundImage:
-          'radial-gradient(circle at 90% 8%, rgba(255,255,255,0.16) 0%, rgba(255,255,255,0) 48%)',
-      }}
+      className="rounded-3xl text-white shadow-xl overflow-hidden transition-colors duration-300 select-none"
+      style={{ backgroundColor: cardColor || '#143628' }}
     >
       {/* Card Header */}
       <div className="p-4 pb-3 flex items-center justify-between gap-2">
@@ -191,8 +187,8 @@ export default function LoyaltyCardPreview({
 
       {/* QR Code Area */}
       {!compact && (
-        <div className="bg-black/20 px-4 py-3.5 flex flex-col items-center justify-center">
-          <div className="bg-white p-2.5 rounded-2xl shadow-md">
+        <div className="bg-black/15 px-4 py-3 flex flex-col items-center justify-center">
+          <div className="bg-white p-2 rounded-xl shadow-sm">
             <QRCodeSVG
               value={
                 !passToken || passToken === 'demo-pass-preview'
@@ -203,7 +199,7 @@ export default function LoyaltyCardPreview({
               level="M"
             />
           </div>
-          <div className="text-[10px] text-white/70 mt-2 font-mono tracking-widest uppercase">
+          <div className="text-[10px] text-white/65 mt-1.5 font-mono tracking-wider">
             {passToken.slice(0, 12).toUpperCase()}
           </div>
         </div>
