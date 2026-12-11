@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Upload } from 'lucide-react';
+import { AlertCircle, Check, Upload } from 'lucide-react';
 import { apiRequest } from '../api';
 import LoyaltyCardPreview from '../components/LoyaltyCardPreview';
 import { PhoneWalletMockup } from '../components/PhoneMockup';
@@ -13,7 +13,7 @@ const COLOR_SWATCHES = [
   { name: 'Espresso', hex: '#5C3A21' },
 ];
 
-export default function CardsPage({ merchant }) {
+export default function CardsPage({ merchant, onLogoUpdated }) {
   const [cardType, setCardType] = useState('stamps');
   const [cardColor, setCardColor] = useState('#143628');
   const [logoUrl, setLogoUrl] = useState(null);
@@ -29,10 +29,13 @@ export default function CardsPage({ merchant }) {
   const [saving, setSaving] = useState(false);
   const [savedBanner, setSavedBanner] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
+    let active = true;
     apiRequest('/api/cards/current')
       .then((card) => {
+        if (!active) return;
         setCardType(card.card_type);
         setCardColor(card.card_color);
         setLogoUrl(card.logo_url || merchant?.logo_url || null);
@@ -47,12 +50,18 @@ export default function CardsPage({ merchant }) {
           // keep default
         }
       })
-      .catch(console.error);
+      .catch((err) => {
+        if (active) setErrorMsg(err.message);
+      });
+    return () => {
+      active = false;
+    };
   }, [merchant]);
 
   async function handleLogoUpload(e) {
     const file = e.target.files?.[0];
     if (!file) return;
+    setErrorMsg('');
     setUploading(true);
     try {
       const formData = new FormData();
@@ -62,8 +71,9 @@ export default function CardsPage({ merchant }) {
         body: formData,
       });
       setLogoUrl(res.logo_url);
+      if (onLogoUpdated) onLogoUpdated(res.logo_url);
     } catch (err) {
-      alert(err.message);
+      setErrorMsg(err.message);
     } finally {
       setUploading(false);
     }
@@ -71,6 +81,7 @@ export default function CardsPage({ merchant }) {
 
   async function handleSave(e) {
     e.preventDefault();
+    setErrorMsg('');
     setSaving(true);
     setSavedBanner(false);
     try {
@@ -87,10 +98,11 @@ export default function CardsPage({ merchant }) {
           levels_config: levelsConfig,
         }),
       });
+      if (onLogoUpdated) onLogoUpdated(logoUrl);
       setSavedBanner(true);
       setTimeout(() => setSavedBanner(false), 2500);
     } catch (err) {
-      alert(err.message);
+      setErrorMsg(err.message);
     } finally {
       setSaving(false);
     }
@@ -310,6 +322,13 @@ export default function CardsPage({ merchant }) {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {errorMsg}
             </div>
           )}
 

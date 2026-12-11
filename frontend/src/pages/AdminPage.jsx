@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, KeyRound, Lock, Search, ShieldCheck, Store, Users, X } from 'lucide-react';
 import { apiRequest } from '../api';
 
@@ -11,20 +11,32 @@ export default function AdminPage({ merchant }) {
   const [resetTarget, setResetTarget] = useState(null);
   const [resetPassword, setResetPassword] = useState('');
 
-  async function loadMerchants() {
-    setError('');
+  const loadMerchants = useCallback(async () => {
     try {
       const res = await apiRequest('/api/admin/merchants');
+      setError('');
       setData(res);
     } catch (err) {
       setError(err.message);
     }
-  }
+  }, []);
 
   useEffect(() => {
-    if (merchant?.is_super_admin) {
-      loadMerchants();
-    }
+    if (!merchant?.is_super_admin) return;
+    let active = true;
+    apiRequest('/api/admin/merchants')
+      .then((res) => {
+        if (active) {
+          setError('');
+          setData(res);
+        }
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      });
+    return () => {
+      active = false;
+    };
   }, [merchant]);
 
   async function updateMerchant(id, payload, label) {

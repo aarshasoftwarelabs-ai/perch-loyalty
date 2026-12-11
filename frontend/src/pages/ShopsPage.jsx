@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { AlertCircle, Check, ExternalLink, Loader2, MapPin } from 'lucide-react';
 import { apiRequest } from '../api';
 import { PhoneLockScreenMockup } from '../components/PhoneMockup';
-import ShopMapPicker, { searchPlacesFuzzy, resolveArcgisCandidate } from '../components/ShopMapPicker';
+import ShopMapPicker from '../components/ShopMapPicker';
+import { resolveArcgisCandidate, searchPlacesFuzzy } from '../utils/mapSearch';
 
 export default function ShopsPage({ merchant }) {
   const [name, setName] = useState(merchant?.business_name || 'Nexus Café');

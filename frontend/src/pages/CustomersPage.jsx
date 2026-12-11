@@ -6,16 +6,28 @@ export default function CustomersPage() {
   const [customers, setCustomers] = useState([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
+    let active = true;
     const timer = setTimeout(() => {
-      setLoading(true);
       apiRequest(`/api/customers?q=${encodeURIComponent(query)}`)
-        .then(setCustomers)
-        .catch(console.error)
-        .finally(() => setLoading(false));
+        .then((rows) => {
+          if (!active) return;
+          setErrorMsg('');
+          setCustomers(rows);
+        })
+        .catch((err) => {
+          if (active) setErrorMsg(err.message);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
     }, 180);
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [query]);
 
   return (
@@ -43,6 +55,8 @@ export default function CustomersPage() {
       <div className="bg-white rounded-3xl border border-[#E2EAE4] shadow-sm overflow-hidden">
         {loading ? (
           <div className="p-8 text-sm text-[#6B8074]">Loading customers...</div>
+        ) : errorMsg ? (
+          <div className="p-8 text-center text-sm text-red-600 font-semibold">{errorMsg}</div>
         ) : customers.length === 0 ? (
           <div className="p-12 text-center text-sm text-[#6B8074]">
             <Users className="w-6 h-6 mx-auto mb-2 opacity-60" />

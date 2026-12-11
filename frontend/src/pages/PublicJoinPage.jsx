@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { BellRing, CheckCircle2, Wallet } from 'lucide-react';
 import { apiRequest } from '../api';
-import { MerchantAvatar, PerchBirdMark } from '../components/BrandLogo';
+import { MerchantAvatar, BitePassLogo } from '../components/BrandLogo';
 
 export default function PublicJoinPage() {
   const { joinCode } = useParams();
@@ -236,7 +236,7 @@ export default function PublicJoinPage() {
             </button>
 
             <div className="pt-2 flex items-center justify-center gap-1.5 text-[11px] font-semibold text-[#6B8074]">
-              <PerchBirdMark className="w-3.5 h-3.5 text-[#143628]" />
+              <BitePassLogo className="w-3.5 h-3.5" />
               No app install needed · Powered by BitePass
             </div>
           </form>

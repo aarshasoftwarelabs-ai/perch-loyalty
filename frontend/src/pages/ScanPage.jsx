@@ -111,11 +111,24 @@ export default function ScanPage({ merchant }) {
   }, []);
 
   useEffect(() => {
-    apiRequest('/api/cards/current').then(setCard).catch(() => {});
-    fetchCheckins();
-    fetchCustomers('');
+    let active = true;
+    apiRequest('/api/cards/current')
+      .then((c) => {
+        if (active) setCard(c);
+      })
+      .catch(() => {});
+    const initTimer = setTimeout(() => {
+      if (active) {
+        fetchCheckins();
+        fetchCustomers('');
+      }
+    }, 0);
     const interval = setInterval(fetchCheckins, 3000);
-    return () => clearInterval(interval);
+    return () => {
+      active = false;
+      clearTimeout(initTimer);
+      clearInterval(interval);
+    };
   }, [fetchCheckins, fetchCustomers]);
 
   useEffect(() => {
@@ -242,10 +255,12 @@ export default function ScanPage({ merchant }) {
         <div className="lg:col-span-7 space-y-5">
           {statusMsg && (
             <div
-              className={`p-3.5 rounded-2xl text-sm font-bold flex items-center gap-2 ${
+              className={`p-3.5 rounded-2xl text-sm font-bold flex items-center gap-2 border ${
                 statusMsg.type === 'success'
-                  ? 'bg-[#E7F0EA] text-[#143628] border border-[#C6DBD0]'
-                  : 'bg-red-50 text-red-700 border border-red-200'
+                  ? 'bg-[#E7F0EA] text-[#143628] border-[#C6DBD0]'
+                  : statusMsg.type === 'warning'
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-red-50 text-red-700 border-red-200'
               }`}
             >
               {statusMsg.type === 'success' ? (

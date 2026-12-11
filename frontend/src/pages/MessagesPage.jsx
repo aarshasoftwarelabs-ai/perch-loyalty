@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, MessageCircle, Send, Users } from 'lucide-react';
+import { AlertCircle, Check, MessageCircle, Send, Users } from 'lucide-react';
 import { apiRequest, formatWhatsAppUrl, getPublicUrl } from '../api';
 import { PhoneLockScreenMockup } from '../components/PhoneMockup';
 
@@ -10,20 +10,29 @@ export default function MessagesPage({ merchant }) {
   const [body, setBody] = useState('Aaj 5 baje tak har coffee pe double stamp. Aa jaiye!');
   const [sending, setSending] = useState(false);
   const [sentDone, setSentDone] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
+    let active = true;
     apiRequest('/api/messages')
       .then((res) => {
+        if (!active) return;
         setAudienceCount(res.audience_count);
         setWhatsappRecipients(res.whatsapp_recipients || []);
         setMessages(res.messages);
       })
-      .catch(console.error);
+      .catch((err) => {
+        if (active) setErrorMsg(err.message);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   async function handleSend(e) {
     e.preventDefault();
     if (!body.trim()) return;
+    setErrorMsg('');
     setSending(true);
     setSentDone(false);
     try {
@@ -39,7 +48,7 @@ export default function MessagesPage({ merchant }) {
       setSentDone(true);
       setTimeout(() => setSentDone(false), 2500);
     } catch (err) {
-      alert(err.message);
+      setErrorMsg(err.message);
     } finally {
       setSending(false);
     }
@@ -64,6 +73,13 @@ export default function MessagesPage({ merchant }) {
               <Users className="w-3.5 h-3.5" />
               All card holders · {audienceCount}
             </div>
+
+            {errorMsg && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-700 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                {errorMsg}
+              </div>
+            )}
 
             <div>
               <textarea

@@ -23,23 +23,37 @@ function ProtectedApp({ merchant, onLogout }) {
   return <DashboardLayout merchant={merchant} onLogout={onLogout} />;
 }
 
+function OwnerOnlyRoute({ merchant, children }) {
+  if (merchant?.role === 'staff') {
+    return <Navigate to="/app/home" replace />;
+  }
+  return children;
+}
+
 export default function App() {
   const [merchant, setMerchant] = useState(null);
-  const [checking, setChecking] = useState(Boolean(getToken()));
+  const [checking, setChecking] = useState(() => Boolean(getToken()));
 
   useEffect(() => {
     warmUpBackend();
-    if (!getToken()) {
-      setChecking(false);
-      return;
-    }
+    if (!getToken()) return;
+
+    let active = true;
     apiRequest('/api/auth/me')
-      .then(setMerchant)
+      .then((res) => {
+        if (active) setMerchant(res);
+      })
       .catch(() => {
         clearToken();
-        setMerchant(null);
+        if (active) setMerchant(null);
       })
-      .finally(() => setChecking(false));
+      .finally(() => {
+        if (active) setChecking(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   if (checking) {
@@ -69,7 +83,7 @@ export default function App() {
         <Route path="/join/:joinCode" element={<PublicJoinPage />} />
         <Route path="/pass/:passToken" element={<PublicPassPage />} />
 
-        {/* Authenticated Merchant Dashboard */}
+        {/* Authenticated Merchant & Staff Dashboard */}
         <Route
           path="/app"
           element={<ProtectedApp merchant={merchant} onLogout={() => setMerchant(null)} />}
@@ -77,14 +91,61 @@ export default function App() {
           <Route index element={<Navigate to="home" replace />} />
           <Route path="home" element={<HomePage />} />
           <Route path="billing" element={<BillingPage merchant={merchant} />} />
-          <Route path="expenses" element={<ExpensesPage merchant={merchant} />} />
-          <Route path="cards" element={<CardsPage merchant={merchant} />} />
+          <Route
+            path="expenses"
+            element={
+              <OwnerOnlyRoute merchant={merchant}>
+                <ExpensesPage merchant={merchant} />
+              </OwnerOnlyRoute>
+            }
+          />
+          <Route
+            path="cards"
+            element={
+              <OwnerOnlyRoute merchant={merchant}>
+                <CardsPage
+                  merchant={merchant}
+                  onLogoUpdated={(logoUrl) =>
+                    setMerchant((prev) => (prev ? { ...prev, logo_url: logoUrl } : prev))
+                  }
+                />
+              </OwnerOnlyRoute>
+            }
+          />
           <Route path="scan" element={<ScanPage merchant={merchant} />} />
           <Route path="customers" element={<CustomersPage />} />
-          <Route path="messages" element={<MessagesPage merchant={merchant} />} />
-          <Route path="shops" element={<ShopsPage merchant={merchant} />} />
-          <Route path="reports" element={<ReportsPage />} />
-          <Route path="admin" element={<AdminPage merchant={merchant} />} />
+          <Route
+            path="messages"
+            element={
+              <OwnerOnlyRoute merchant={merchant}>
+                <MessagesPage merchant={merchant} />
+              </OwnerOnlyRoute>
+            }
+          />
+          <Route
+            path="shops"
+            element={
+              <OwnerOnlyRoute merchant={merchant}>
+                <ShopsPage merchant={merchant} />
+              </OwnerOnlyRoute>
+            }
+          />
+          <Route
+            path="reports"
+            element={
+              <OwnerOnlyRoute merchant={merchant}>
+                <ReportsPage />
+              </OwnerOnlyRoute>
+            }
+          />
+          <Route
+            path="admin"
+            element={
+              <OwnerOnlyRoute merchant={merchant}>
+                <AdminPage merchant={merchant} />
+              </OwnerOnlyRoute>
+            }
+          />
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />

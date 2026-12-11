@@ -3,10 +3,43 @@ import { apiRequest } from '../api';
 
 export default function ReportsPage() {
   const [report, setReport] = useState(null);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
-    apiRequest('/api/reports').then(setReport).catch(console.error);
-  }, []);
+    let active = true;
+    apiRequest('/api/reports')
+      .then((res) => {
+        if (active) {
+          setErrorMsg('');
+          setReport(res);
+        }
+      })
+      .catch((err) => {
+        if (active) setErrorMsg(err.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [reloadTick]);
+
+  if (errorMsg && !report) {
+    return (
+      <div className="bg-white rounded-3xl border border-[#E2EAE4] p-8 text-center space-y-3">
+        <div className="text-sm font-bold text-red-600">{errorMsg}</div>
+        <button
+          type="button"
+          onClick={() => {
+            setErrorMsg('');
+            setReloadTick((t) => t + 1);
+          }}
+          className="px-4 py-2 rounded-xl bg-[#143628] text-white text-xs font-bold cursor-pointer"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   if (!report) {
     return <div className="text-sm text-[#5E7066]">Loading reports...</div>;

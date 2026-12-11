@@ -23,6 +23,8 @@ import { MerchantAvatar, BitePassLogo } from '../components/BrandLogo';
 
 export default function HomePage() {
   const [data, setData] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
   const [copied, setCopied] = useState(false);
   const [staffList, setStaffList] = useState([]);
   const [staffName, setStaffName] = useState('');
@@ -32,15 +34,45 @@ export default function HomePage() {
   const [staffError, setStaffError] = useState('');
 
   useEffect(() => {
+    let active = true;
     apiRequest(`/api/dashboard/home?tz_offset_minutes=${getTzOffsetMinutes()}`)
       .then((res) => {
+        if (!active) return;
+        setLoadError('');
         setData(res);
         if (res?.merchant?.role !== 'staff') {
-          apiRequest('/api/staff').then(setStaffList).catch(() => {});
+          apiRequest('/api/staff')
+            .then((rows) => {
+              if (active) setStaffList(rows);
+            })
+            .catch(() => {});
         }
       })
-      .catch(console.error);
-  }, []);
+      .catch((err) => {
+        if (active) setLoadError(err.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [reloadTick]);
+
+  if (loadError && !data) {
+    return (
+      <div className="bg-white rounded-3xl border border-[#E2EAE4] p-8 text-center space-y-3">
+        <div className="text-sm font-bold text-red-600">{loadError}</div>
+        <button
+          type="button"
+          onClick={() => {
+            setLoadError('');
+            setReloadTick((t) => t + 1);
+          }}
+          className="px-4 py-2 rounded-xl bg-[#143628] text-white text-xs font-bold cursor-pointer"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   if (!data) {
     return <div className="text-sm text-[#5E7066]">Loading dashboard...</div>;
@@ -91,7 +123,7 @@ export default function HomePage() {
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 print:hidden">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-[#111C16]">
             Welcome back, {merchant.business_name}
@@ -118,7 +150,7 @@ export default function HomePage() {
 
       {/* Owner Today's POS & Profit Strip */}
       {finance && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 print:hidden">
           <Link
             to="/app/billing"
             className="bg-white hover:border-[#143628] rounded-2xl border border-[#E2EAE4] p-5 flex items-center justify-between gap-3 transition"
@@ -182,7 +214,7 @@ export default function HomePage() {
       )}
 
       {/* Quick KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 print:hidden">
         <div className="bg-white rounded-2xl border border-[#E2EAE4] p-5 flex items-center gap-4">
           <div className="w-11 h-11 rounded-xl bg-[#E7F0EA] text-[#143628] flex items-center justify-center">
             <Users className="w-5 h-5" />
@@ -223,8 +255,8 @@ export default function HomePage() {
       {/* Counter QR Poster + Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Counter QR Standee Poster matching video opening frame */}
-        <div className="lg:col-span-5 bg-white rounded-3xl border border-[#E2EAE4] p-6 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
+        <div className="lg:col-span-5 bg-white rounded-3xl border border-[#E2EAE4] p-6 shadow-sm print:border-0 print:shadow-none print:p-0">
+          <div className="flex items-center justify-between mb-4 print:hidden">
             <span className="text-xs font-bold uppercase tracking-wider text-[#5E7066]">
               Counter QR Poster
             </span>
@@ -281,7 +313,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="mt-5 flex justify-center">
+          <div className="mt-5 flex justify-center print:hidden">
             <a
               href={joinUrl}
               target="_blank"
@@ -294,7 +326,7 @@ export default function HomePage() {
         </div>
 
         {/* Recent Activity */}
-        <div className="lg:col-span-7 bg-white rounded-3xl border border-[#E2EAE4] p-6 shadow-sm">
+        <div className="lg:col-span-7 bg-white rounded-3xl border border-[#E2EAE4] p-6 shadow-sm print:hidden">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-base font-extrabold text-[#111C16]">Recent Activity</h2>
             <Link to="/app/customers" className="text-xs font-bold text-[#143628] hover:underline">
@@ -350,7 +382,7 @@ export default function HomePage() {
 
       {/* Cashier / Staff Logins (Owner Only) */}
       {merchant?.role !== 'staff' && (
-        <div className="bg-white rounded-3xl border border-[#E2EAE4] p-6 shadow-sm space-y-5">
+        <div className="bg-white rounded-3xl border border-[#E2EAE4] p-6 shadow-sm space-y-5 print:hidden">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="flex items-center gap-2">
@@ -358,7 +390,7 @@ export default function HomePage() {
                 <h2 className="text-base font-extrabold text-[#111C16]">Cashier / Staff Logins</h2>
               </div>
               <p className="text-xs text-[#6B8074] mt-0.5">
-                Cashiers can only open Home, Check-Ins (+1 Stamp / Give Reward), and Customers — never Card design, Messages, Shops, or Reports.
+                Cashiers can only open Home, Billing (POS), Check-Ins (+1 Stamp / Give Reward), and Customers — never Expenses/Profit, Card design, Messages, Shops, or Reports.
               </p>
             </div>
           </div>

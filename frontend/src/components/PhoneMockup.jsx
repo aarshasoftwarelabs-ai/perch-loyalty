@@ -44,7 +44,13 @@ export function PhoneLockScreenMockup({
         }}
       >
         <div className="pt-4 text-center">
-          <div className="text-[11px] text-white/75 font-medium">Thursday, 4 December</div>
+          <div className="text-[11px] text-white/75 font-medium">
+            {new Date().toLocaleDateString('en-IN', {
+              weekday: 'long',
+              day: 'numeric',
+              month: 'long',
+            })}
+          </div>
           <div className="text-5xl font-extrabold tracking-tight mt-1">10:30</div>
 
           {notificationBody ? (

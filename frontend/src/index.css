@@ -21,7 +21,7 @@
   border-radius: 999px;
 }
 
-@keyframes perchPing {
+@keyframes bitepassPing {
   75%, 100% {
     transform: scale(1.75);
     opacity: 0;

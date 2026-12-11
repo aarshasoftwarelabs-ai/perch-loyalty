@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -53,7 +53,7 @@ export default function PublicPassPage() {
   );
   const prevVisitsRef = useRef(null);
 
-  async function fetchPass() {
+  const fetchPass = useCallback(async () => {
     try {
       const res = await apiRequest(`/api/public/pass/${passToken}`);
       if (res?.card?.join_code && res?.customer?.pass_token) {
@@ -71,7 +71,7 @@ export default function PublicPassPage() {
     } catch (err) {
       setError(err.message);
     }
-  }
+  }, [passToken]);
 
   useEffect(() => {
     if (getToken()) {
@@ -82,10 +82,15 @@ export default function PublicPassPage() {
   }, []);
 
   useEffect(() => {
-    fetchPass();
+    const initTimer = setTimeout(() => {
+      fetchPass();
+    }, 0);
     const interval = setInterval(fetchPass, 4000);
-    return () => clearInterval(interval);
-  }, [passToken]);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+    };
+  }, [fetchPass]);
 
   if (error) {
     return (

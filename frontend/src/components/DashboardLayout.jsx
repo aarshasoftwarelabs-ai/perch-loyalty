@@ -92,7 +92,7 @@ export default function DashboardLayout({ merchant, onLogout }) {
   return (
     <div className="min-h-screen bg-[#F4F7F4] flex flex-col md:flex-row">
       {/* Sidebar matching BitePass UI */}
-      <aside className="w-full md:w-64 bg-white border-b md:border-b-0 md:border-r border-[#E2EAE4] flex flex-col shrink-0">
+      <aside className="w-full md:w-64 bg-white border-b md:border-b-0 md:border-r border-[#E2EAE4] flex flex-col shrink-0 print:hidden">
         <div className="px-6 py-5 border-b border-[#EEF3EF] flex items-center justify-between md:justify-start gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <BitePassLogo className="w-6 h-6 shrink-0" />
@@ -175,7 +175,7 @@ export default function DashboardLayout({ merchant, onLogout }) {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-5 md:p-8 lg:p-10 max-w-6xl w-full mx-auto">
+      <main className="flex-1 p-5 md:p-8 lg:p-10 max-w-6xl w-full mx-auto print:p-0 print:max-w-none">
         {isLocked ? (
           <div className="max-w-lg mx-auto mt-10 bg-white rounded-3xl border border-[#E2EAE4] p-8 shadow-sm text-center space-y-5">
             <div className="w-14 h-14 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
@@ -224,10 +224,11 @@ export default function DashboardLayout({ merchant, onLogout }) {
           </div>
         ) : (
           <>
-            {merchant?.plan_name === 'trial' &&
+            {!isStaff &&
+              merchant?.plan_name === 'trial' &&
               merchant?.days_remaining != null &&
               !merchant?.is_super_admin && (
-                <div className="mb-5 px-4 py-2.5 rounded-2xl bg-[#FEF3C7] border border-[#FDE68A] text-xs font-bold text-[#92400E] flex flex-wrap items-center justify-between gap-2">
+                <div className="mb-5 px-4 py-2.5 rounded-2xl bg-[#FEF3C7] border border-[#FDE68A] text-xs font-bold text-[#92400E] flex flex-wrap items-center justify-between gap-2 print:hidden">
                   <span>
                     14-Day Free Trial · {merchant.days_remaining}{' '}
                     {merchant.days_remaining === 1 ? 'day' : 'days'} remaining
