@@ -175,7 +175,7 @@ export default function DashboardLayout({ merchant, onLogout }) {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 h-screen overflow-y-auto [scrollbar-gutter:stable] p-5 md:p-8 lg:p-10 max-w-6xl w-full mx-auto print:p-0 print:max-w-none">
+      <main className="flex-1 h-screen overflow-y-auto p-5 md:p-8 lg:p-10 max-w-6xl w-full mx-auto print:p-0 print:max-w-none">
         {isLocked ? (
           <div className="max-w-lg mx-auto mt-10 bg-white rounded-3xl border border-[#E2EAE4] p-8 shadow-sm text-center space-y-5">
             <div className="w-14 h-14 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">

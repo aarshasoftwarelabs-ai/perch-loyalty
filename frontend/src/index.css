@@ -8,38 +8,15 @@
   }
 }
 
-/* Modern, subtle scrollbar */
+/* Hide browser scrollbars while preserving scrolling */
 * {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
+  scrollbar-width: none;
 }
 
-*:hover {
-  scrollbar-color: #cbd8d0 transparent;
-}
-
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: transparent;
-  border: 2px solid transparent;
-  background-clip: padding-box;
-  border-radius: 999px;
-}
-*:hover::-webkit-scrollbar-thumb {
-  background: #cbd8d0;
-  border: 2px solid transparent;
-  background-clip: padding-box;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #aebfb5;
-  border: 2px solid transparent;
-  background-clip: padding-box;
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 @keyframes bitepassPing {
