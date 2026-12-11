@@ -5,12 +5,10 @@ import {
   Bell,
   BellRing,
   CheckCircle2,
-  Code2,
   Gift,
   MapPin,
   Navigation,
   RefreshCw,
-  Smartphone,
   Stamp,
   X,
 } from 'lucide-react';
@@ -38,7 +36,6 @@ export default function PublicPassPage() {
   const [searchParams] = useSearchParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [stubModal, setStubModal] = useState(null); // { title, payload }
   const [nearbyToast, setNearbyToast] = useState(false);
   const [loggedMerchant, setLoggedMerchant] = useState(null);
   const [staffBusy, setStaffBusy] = useState(false);
@@ -108,7 +105,7 @@ export default function PublicPassPage() {
     );
   }
 
-  const { customer, card, merchant, shop, messages, wallet_stubs } = data;
+  const { customer, card, merchant, shop, messages } = data;
   const isOwnerStaff = loggedMerchant && loggedMerchant.slug === merchant.slug;
   const canRedeem =
     (card.card_type === 'stamps' && customer.stamps_count >= card.stamps_required) ||
@@ -302,32 +299,6 @@ export default function PublicPassPage() {
           passToken={customer.pass_token}
         />
 
-        {/* Google / Apple Wallet Stub Buttons */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <button
-            onClick={() =>
-              setStubModal({
-                title: 'Google Wallet Pass Stub',
-                payload: wallet_stubs.google,
-              })
-            }
-            className="py-2.5 px-3 rounded-xl bg-[#111C16] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#1D2D24]"
-          >
-            <Smartphone className="w-3.5 h-3.5" /> Google Wallet
-          </button>
-          <button
-            onClick={() =>
-              setStubModal({
-                title: 'Apple Wallet (.pkpass) Stub',
-                payload: wallet_stubs.apple,
-              })
-            }
-            className="py-2.5 px-3 rounded-xl bg-white border border-[#D4DFD8] text-[#111C16] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[#F7FAF8]"
-          >
-            <Code2 className="w-3.5 h-3.5" /> Apple Wallet
-          </button>
-        </div>
-
         {/* Shop Location, Live GPS Nearby & Directions */}
         {shop && (
           <div className="bg-white rounded-2xl border border-[#DCE5DF] p-3.5 space-y-2.5">
@@ -443,27 +414,6 @@ export default function PublicPassPage() {
           )}
         </div>
       </div>
-
-      {/* Wallet Stub Payload Modal */}
-      {stubModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-3 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <h3 className="font-extrabold text-base text-[#111C16]">{stubModal.title}</h3>
-              <button
-                onClick={() => setStubModal(null)}
-                className="p-1 rounded-lg hover:bg-gray-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <p className="text-xs text-[#5E7066]">{stubModal.payload.instructions}</p>
-            <pre className="bg-[#0F1713] text-[#D1FAE5] text-[11px] p-3 rounded-xl overflow-auto max-h-64">
-              {JSON.stringify(stubModal.payload, null, 2)}
-            </pre>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
